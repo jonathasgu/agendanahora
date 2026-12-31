@@ -1,0 +1,402 @@
+<!DOCTYPE html>
+<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Painel — AgendaNaHora</title><link rel="stylesheet" href="/style.css"></head>
+<body>
+<!-- Logos de verdade desenhadas em SVG inline (sem internet/CDN): Instagram,
+     WhatsApp e Google Maps. Definidas uma vez e reusadas com <use> nos botões. -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false"><defs>
+  <linearGradient id="instagram-gradient" x1="0" y1="1" x2="1" y2="0">
+    <stop offset="0" stop-color="#feda75"/><stop offset=".28" stop-color="#fa7e1e"/>
+    <stop offset=".55" stop-color="#d62976"/><stop offset=".8" stop-color="#962fbf"/>
+    <stop offset="1" stop-color="#4f5bd5"/>
+  </linearGradient>
+  <clipPath id="google-maps-pin-clip">
+    <path d="M12 1.8a7.2 7.2 0 0 0-7.2 7.2c0 5.4 7.2 13.2 7.2 13.2s7.2-7.8 7.2-13.2A7.2 7.2 0 0 0 12 1.8Z"/>
+  </clipPath>
+  <symbol id="icon-instagram" viewBox="0 0 24 24">
+    <rect x="1.6" y="1.6" width="20.8" height="20.8" rx="5.8" fill="url(#instagram-gradient)"/>
+    <rect x="5.4" y="5.4" width="13.2" height="13.2" rx="3.9" fill="none" stroke="#fff" stroke-width="1.9"/>
+    <circle cx="12" cy="12" r="3.3" fill="none" stroke="#fff" stroke-width="1.9"/>
+    <circle cx="16.8" cy="7.2" r="1.25" fill="#fff"/>
+  </symbol>
+  <symbol id="icon-whatsapp" viewBox="0 0 24 24">
+    <path fill="#25d366" stroke="#fff" stroke-width="1.1" stroke-linejoin="round"
+      d="M12 2.6a9.4 9.4 0 0 0-8.1 14.3L2.6 21.4l4.7-1.3A9.4 9.4 0 1 0 12 2.6Z"/>
+    <path fill="#fff" transform="translate(4.85 4.55) scale(.6)"
+      d="M6.62 10.79c1.44 2.83 3.76 5.14 6.59 6.59l2.2-2.2c.27-.27.67-.36 1.02-.24 1.12.37 2.33.57 3.57.57.55 0 1 .45 1 1V20c0 .55-.45 1-1 1-9.39 0-17-7.61-17-17 0-.55.45-1 1-1h3.5c.55 0 1 .45 1 1 0 1.25.2 2.45.57 3.57.11.35.03.74-.25 1.02l-2.2 2.2Z"/>
+  </symbol>
+  <symbol id="icon-google-maps" viewBox="0 0 24 24">
+    <g clip-path="url(#google-maps-pin-clip)">
+      <rect width="24" height="24" fill="#ea4335"/>
+      <polygon points="3,3.5 9.2,9.2 7.6,15.8 3,14.2" fill="#fbbc04"/>
+      <polygon points="7.6,15.8 12,22.6 16.6,15.6 12,12.9" fill="#34a853"/>
+    </g>
+    <path d="M12 1.8a7.2 7.2 0 0 0-7.2 7.2c0 5.4 7.2 13.2 7.2 13.2s7.2-7.8 7.2-13.2A7.2 7.2 0 0 0 12 1.8Z"
+      fill="none" stroke="rgba(255,255,255,.9)" stroke-width=".8"/>
+    <circle cx="12" cy="9.4" r="3.2" fill="#fff"/>
+    <circle cx="12" cy="9.4" r="1.35" fill="#b31412"/>
+  </symbol>
+</defs></svg>
+<header class="top"><div class="wrap"><a class="logo" href="/">Agenda<span>NaHora</span></a>
+<button class="btn small secondary" id="logout">Sair</button></div></header>
+<div class="barber-stripe"></div>
+<div class="wrap">
+  <h1 id="title" class="panel-title">Painel</h1>
+  <p class="muted">Sua página pública: <a id="publicLink" target="_blank"></a> · <span id="planInfo"></span></p>
+  <div class="error" id="error"></div>
+  <div class="tabs">
+    <button class="tab active" data-tab="agenda">Agenda</button>
+    <button class="tab" data-tab="servicos">Serviços</button>
+    <button class="tab" data-tab="equipe">Equipe</button>
+    <button class="tab" data-tab="horarios">Horários e bloqueios</button>
+    <button class="tab" data-tab="apresentacao">Apresentação</button>
+  </div>
+
+  <section id="tab-agenda" class="panel-section">
+    <div class="row">
+      <div><label>Dia</label><input type="date" id="agendaDate"></div>
+      <div><button class="btn secondary" id="weekBtn">Ver a semana</button></div>
+    </div>
+    <p id="agendaSummary" class="muted"></p>
+    <div style="overflow-x:auto"><table>
+      <thead><tr><th>Data</th><th>Hora</th><th>Cliente</th><th>Serviços</th><th>Profissional</th><th>Valor total</th><th>Status</th><th>Ações</th></tr></thead>
+      <tbody id="agendaBody"></tbody>
+    </table></div>
+  </section>
+
+  <section id="tab-servicos" class="panel-section" style="display:none">
+    <div id="servicesList"></div>
+    <h3>Novo serviço</h3>
+    <form id="serviceForm" class="row">
+      <div><label>Nome</label><input id="svcName" required></div>
+      <div><label>Preço (R$)</label><input id="svcPrice" type="number" step="0.01" min="0" value="40"></div>
+      <div><label>Duração (min)</label><input id="svcDuration" type="number" min="5" step="5" value="30"></div>
+      <div><label>Descrição curta</label><input id="svcDescription" maxlength="160" placeholder="Ex.: Toalha quente e navalha."></div>
+      <div><button class="btn">Adicionar</button></div>
+    </form>
+  </section>
+
+  <section id="tab-equipe" class="panel-section" style="display:none">
+    <div id="professionalsList"></div>
+    <h3>Novo profissional</h3>
+    <form id="professionalForm" class="row">
+      <div><label>Nome</label><input id="proName" required></div>
+      <div><label>Função</label><input id="proRole" maxlength="60" placeholder="Ex.: Barbeiro e dono"></div>
+      <div><button class="btn">Adicionar</button></div>
+    </form>
+  </section>
+
+  <section id="tab-horarios" class="panel-section" style="display:none">
+    <h3>Intervalo da grade de horários</h3>
+    <p class="muted">De quanto em quanto tempo um cliente pode começar um agendamento na sua página.
+      Intervalo menor aproveita melhor a agenda: um atendimento de 70 min começando às 9h termina
+      10h10 — com grade de 10 min o próximo cliente já pode marcar 10h10; com grade de 30 min, só 10h30.</p>
+    <div class="row">
+      <div><label>Intervalo</label>
+        <select id="slotInterval">
+          <option value="10">10 minutos</option>
+          <option value="15">15 minutos</option>
+          <option value="20">20 minutos</option>
+          <option value="30">30 minutos</option>
+          <option value="60">60 minutos</option>
+        </select></div>
+      <div><button class="btn" id="saveSlotInterval">Salvar intervalo</button></div>
+    </div>
+    <h3>Formas de pagamento aceitas</h3>
+    <p class="muted">Marque o que você aceita do cliente: dinheiro, cartão, Pix — ou os três.
+      Isso aparece na sua página pública, no final do agendamento, junto do tempo e do valor total.
+      Pelo menos uma forma precisa ficar marcada.</p>
+    <div class="row">
+      <div><label style="font-weight:normal"><input type="checkbox" id="payDinheiro" style="width:auto"> 💵 Dinheiro</label></div>
+      <div><label style="font-weight:normal"><input type="checkbox" id="payCartao" style="width:auto"> 💳 Cartão</label></div>
+      <div><label style="font-weight:normal"><input type="checkbox" id="payPix" style="width:auto"> ⚡ Pix</label></div>
+      <div><button class="btn" id="savePaymentMethods">Salvar formas de pagamento</button></div>
+    </div>
+    <h3>Horários de funcionamento</h3>
+    <div id="workingHours"></div>
+    <button class="btn" id="saveHours">Salvar horários</button>
+    <h3>Bloquear horário (folga, almoço, feriado)</h3>
+    <form id="blockForm" class="row">
+      <div><label>Profissional</label><select id="blockProfessional"><option value="">Loja toda</option></select></div>
+      <div><label>Data</label><input type="date" id="blockDate" required></div>
+      <div><label>De</label><input type="time" id="blockStart" required></div>
+      <div><label>Até</label><input type="time" id="blockEnd" required></div>
+      <div><label>Motivo</label><input id="blockReason"></div>
+      <div><button class="btn">Bloquear</button></div>
+    </form>
+    <div id="blocksList" style="margin-top:16px"></div>
+  </section>
+
+  <section id="tab-apresentacao" class="panel-section" style="display:none">
+    <h3>Apresentação da sua página pública</h3>
+    <p class="muted">É o que o cliente vê ao abrir seu link de agendamento: logo, descrição,
+      endereço clicável com rota no Google Maps e botões para o Instagram e o WhatsApp
+      do estabelecimento. Campo vazio não aparece na página.</p>
+    <form id="profileForm">
+      <div class="field"><label>Logo (PNG, JPG ou WebP, até 1 MB)</label>
+        <img id="logoPreview" class="logo-preview" alt="Logo atual" style="display:none">
+        <input type="file" id="logoFile" accept="image/png,image/jpeg,image/webp">
+        <button type="button" class="btn small danger" id="removeLogo" style="display:none;margin-top:8px">Remover logo</button>
+      </div>
+      <div class="field"><label>Descrição curta</label>
+        <textarea id="profileDescription" rows="3" maxlength="300"
+          placeholder="Ex.: Barbearia no Setor Bueno — corte na tesoura, barba na navalha e cerveja gelada."></textarea></div>
+      <div class="field"><label class="label-with-icon"><svg class="brand-icon" aria-hidden="true" focusable="false"><use href="#icon-google-maps"/></svg>Endereço</label>
+        <input id="profileAddress" maxlength="200" placeholder="Ex.: Av. T-63, nº 1000, Setor Bueno, Goiânia">
+        <p id="mapsPreviewWrap" class="muted" style="display:none;margin:8px 0 0">
+          <a id="mapsPreview" class="maps-preview-link" target="_blank" rel="noopener noreferrer"><svg class="brand-icon" aria-hidden="true" focusable="false"><use href="#icon-google-maps"/></svg><span>Testar rota no Google Maps</span></a>
+          — confira se o Google acha o lugar certo; é esse link que o cliente abre ao tocar no endereço.
+        </p></div>
+      <div class="field"><label class="label-with-icon"><svg class="brand-icon" aria-hidden="true" focusable="false"><use href="#icon-instagram"/></svg>Instagram do estabelecimento</label>
+        <input id="profileInstagram" placeholder="@suabarbearia"></div>
+      <div class="field"><label class="label-with-icon"><svg class="brand-icon" aria-hidden="true" focusable="false"><use href="#icon-whatsapp"/></svg>WhatsApp do estabelecimento (com DDD)</label>
+        <input id="profileWhatsapp" placeholder="(62) 99999-1234"></div>
+      <button class="btn">Salvar apresentação</button>
+    </form>
+  </section>
+</div>
+<script src="/app.js"></script>
+<script>
+const $ = (id) => document.getElementById(id);
+let me;
+const weekdayNames = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];
+const fmtDate = (d) => d.split('-').reverse().join('/');
+
+document.querySelectorAll('.tab').forEach((t) => t.addEventListener('click', () => {
+  document.querySelectorAll('.tab').forEach((x) => x.classList.remove('active'));
+  t.classList.add('active');
+  ['agenda', 'servicos', 'equipe', 'horarios', 'apresentacao'].forEach((n) =>
+    $('tab-' + n).style.display = n === t.dataset.tab ? 'block' : 'none');
+}));
+$('logout').addEventListener('click', async () => { await api('/api/logout', { method: 'POST' }); location.href = '/'; });
+
+async function loadMe() {
+  me = await api('/api/painel/me');
+  $('title').textContent = me.name;
+  const link = `${location.origin}/${me.slug}`;
+  $('publicLink').textContent = link; $('publicLink').href = link;
+  $('planInfo').textContent = me.plan_status === 'trial'
+    ? `Teste grátis até ${fmtDate(me.trial_ends_at)}`
+    : `Plano ${me.plan} · ${me.plan_status}${me.paid_until ? ' até ' + fmtDate(me.paid_until) : ''}`;
+  $('slotInterval').value = String(me.slot_interval_min || 30);
+  renderPaymentMethods();
+  renderProfile();
+  renderServices(); renderProfessionals(); renderHours(); renderBlocks();
+}
+
+async function loadAgenda(days = 1) {
+  const from = $('agendaDate').value;
+  const toDate = new Date(from + 'T12:00:00'); toDate.setDate(toDate.getDate() + days - 1);
+  const to = toDate.toISOString().slice(0, 10);
+  const { appointments } = await api(`/api/painel/agenda?from=${from}&to=${to}`);
+  const valid = appointments.filter((a) => a.status !== 'cancelado');
+  const totalOf = (a) => a.total_price_cents ?? a.price_cents ?? 0;
+  $('agendaSummary').textContent = `${valid.length} agendamento(s) · previsão ${brl(valid.reduce((s, a) => s + totalOf(a), 0))}`;
+  $('agendaBody').innerHTML = appointments.length ? appointments.map((a) => `<tr>
+    <td>${fmtDate(a.date)}</td><td>${a.start_time}–${a.end_time}</td>
+    <td>${esc(a.client_name)}<br><small class="muted">${esc(a.client_whatsapp)}</small>
+      ${a.notes ? `<small class="appt-notes">📝 ${esc(a.notes)}</small>` : ''}</td>
+    <td>${(a.services && a.services.length ? a.services : [{ name: a.service_name }])
+      .map((s) => esc(s.name)).join('<br>')}</td><td>${esc(a.professional_name)}</td><td>${brl(totalOf(a))}</td>
+    <td><span class="badge ${a.status}">${a.status}</span></td>
+    <td>${a.status === 'agendado' ? `
+      <button class="btn small secondary" onclick="setStatus(${a.id},'concluido')">Concluir</button>
+      <button class="btn small secondary" onclick="reschedule(${a.id})">Remarcar</button>
+      <button class="btn small danger" onclick="setStatus(${a.id},'cancelado')">Cancelar</button>` : ''}</td>
+  </tr>`).join('') : '<tr><td colspan="8" class="muted">Nenhum agendamento no período.</td></tr>';
+}
+window.setStatus = async (id, status) => {
+  try { await api(`/api/painel/appointments/${id}`, { method: 'PATCH', body: { status } }); loadAgenda(); }
+  catch (err) { showError($('error'), err); }
+};
+window.reschedule = async (id) => {
+  const date = prompt('Nova data (AAAA-MM-DD):'); if (!date) return;
+  const start_time = prompt('Novo horário (HH:MM):'); if (!start_time) return;
+  try { await api(`/api/painel/appointments/${id}`, { method: 'PATCH', body: { date, start_time } }); loadAgenda(); }
+  catch (err) { showError($('error'), err); }
+};
+$('agendaDate').addEventListener('change', () => loadAgenda(1));
+$('weekBtn').addEventListener('click', () => loadAgenda(7));
+
+function renderServices() {
+  $('servicesList').innerHTML = me.services.map((s) => `<div class="card" style="margin-bottom:10px">
+    <strong>${esc(s.name)}</strong> · <span style="color:var(--amber);font-weight:800">${brl(s.price_cents)}</span> · ${s.duration_min} min ${s.active ? '' : '<span class="badge cancelado">inativo</span>'}
+    ${s.description ? `<div class="muted" style="margin-top:4px">${esc(s.description)}</div>` : ''}
+    <div style="margin-top:8px">
+      <button class="btn small secondary" onclick="editService(${s.id})">Editar preço/duração/descrição</button>
+      ${s.active ? `<button class="btn small danger" onclick="deleteService(${s.id})">Desativar</button>`
+                 : `<button class="btn small secondary" onclick="activateService(${s.id})">Reativar</button>`}
+    </div></div>`).join('') || '<p class="muted">Nenhum serviço cadastrado.</p>';
+}
+window.editService = async (id) => {
+  const s = me.services.find((x) => x.id === id);
+  const price = prompt('Preço (R$):', (s.price_cents / 100).toFixed(2)); if (price === null) return;
+  const duration = prompt('Duração (min):', s.duration_min); if (duration === null) return;
+  const description = prompt('Descrição curta (aparece no card):', s.description || ''); if (description === null) return;
+  await api(`/api/painel/services/${id}`, { method: 'PATCH', body: {
+    price_cents: Math.round(parseFloat(price.replace(',', '.')) * 100), duration_min: Number(duration),
+    description } });
+  loadMe();
+};
+window.deleteService = async (id) => { await api(`/api/painel/services/${id}`, { method: 'DELETE' }); loadMe(); };
+window.activateService = async (id) => { await api(`/api/painel/services/${id}`, { method: 'PATCH', body: { active: 1 } }); loadMe(); };
+$('serviceForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  await api('/api/painel/services', { method: 'POST', body: {
+    name: $('svcName').value, price_cents: Math.round(parseFloat($('svcPrice').value) * 100),
+    duration_min: Number($('svcDuration').value), description: $('svcDescription').value } });
+  e.target.reset(); loadMe();
+});
+
+function renderProfessionals() {
+  $('professionalsList').innerHTML = me.professionals.map((p) => `<div class="card" style="margin-bottom:10px">
+    <strong>${esc(p.name)}</strong>${p.role ? ` <span class="muted">· ${esc(p.role)}</span>` : ''} ${p.active ? '' : '<span class="badge cancelado">inativo</span>'}
+    <div style="margin-top:8px">
+      ${p.active ? `<button class="btn small danger" onclick="deleteProfessional(${p.id})">Desativar</button>`
+                 : `<button class="btn small secondary" onclick="activateProfessional(${p.id})">Reativar</button>`}
+    </div></div>`).join('') || '<p class="muted">Nenhum profissional cadastrado.</p>';
+  $('blockProfessional').innerHTML = '<option value="">Loja toda</option>' +
+    me.professionals.filter((p) => p.active).map((p) => `<option value="${p.id}">${esc(p.name)}</option>`).join('');
+}
+window.deleteProfessional = async (id) => { await api(`/api/painel/professionals/${id}`, { method: 'DELETE' }); loadMe(); };
+window.activateProfessional = async (id) => { await api(`/api/painel/professionals/${id}`, { method: 'PATCH', body: { active: 1 } }); loadMe(); };
+$('professionalForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  await api('/api/painel/professionals', { method: 'POST', body: { name: $('proName').value, role: $('proRole').value } });
+  e.target.reset(); loadMe();
+});
+
+function renderHours() {
+  $('workingHours').innerHTML = me.working_hours.map((h) => `<div class="row" style="margin-bottom:8px">
+    <div><label>${weekdayNames[h.weekday]}</label>
+      <label style="font-weight:normal"><input type="checkbox" id="closed-${h.weekday}" ${h.closed ? 'checked' : ''} style="width:auto"> Fechado</label></div>
+    <div><label>Abre</label><input type="time" id="open-${h.weekday}" value="${h.open_time}"></div>
+    <div><label>Fecha</label><input type="time" id="close-${h.weekday}" value="${h.close_time}"></div>
+  </div>`).join('');
+}
+$('saveSlotInterval').addEventListener('click', async () => {
+  try {
+    const r = await api('/api/painel/settings', { method: 'PUT', body: {
+      slot_interval_min: Number($('slotInterval').value) } });
+    me.slot_interval_min = r.slot_interval_min;
+    alert(`Intervalo de ${r.slot_interval_min} minutos salvo! Já vale na sua página pública.`);
+  } catch (err) { showError($('error'), err); }
+});
+function renderPaymentMethods() {
+  const methods = me.payment_methods || ['dinheiro', 'cartao', 'pix'];
+  $('payDinheiro').checked = methods.includes('dinheiro');
+  $('payCartao').checked = methods.includes('cartao');
+  $('payPix').checked = methods.includes('pix');
+}
+$('savePaymentMethods').addEventListener('click', async () => {
+  const methods = [
+    ...($('payDinheiro').checked ? ['dinheiro'] : []),
+    ...($('payCartao').checked ? ['cartao'] : []),
+    ...($('payPix').checked ? ['pix'] : []),
+  ];
+  if (!methods.length)
+    return showError($('error'), new Error('Escolha pelo menos uma forma de pagamento: dinheiro, cartão ou Pix.'));
+  try {
+    const r = await api('/api/painel/settings', { method: 'PUT', body: { payment_methods: methods } });
+    me.payment_methods = r.payment_methods;
+    renderPaymentMethods();
+    alert(`Formas de pagamento salvas: ${r.payment_methods_label}. Já estão na sua página pública.`);
+  } catch (err) { showError($('error'), err); }
+});
+$('saveHours').addEventListener('click', async () => {
+  const hours = me.working_hours.map((h) => ({
+    weekday: h.weekday, open_time: $(`open-${h.weekday}`).value,
+    close_time: $(`close-${h.weekday}`).value, closed: $(`closed-${h.weekday}`).checked ? 1 : 0,
+  }));
+  await api('/api/painel/working-hours', { method: 'PUT', body: { hours } });
+  alert('Horários salvos!');
+});
+
+function renderBlocks() {
+  $('blocksList').innerHTML = me.blocks.length ? '<h4>Bloqueios futuros</h4>' + me.blocks.map((b) =>
+    `<div class="card" style="margin-bottom:8px">${fmtDate(b.date)} · ${b.start_time}–${b.end_time}
+     ${b.reason ? '· ' + esc(b.reason) : ''}
+     <button class="btn small danger" onclick="deleteBlock(${b.id})">Remover</button></div>`).join('') : '';
+}
+window.deleteBlock = async (id) => { await api(`/api/painel/blocks/${id}`, { method: 'DELETE' }); loadMe(); };
+$('blockForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  try {
+    await api('/api/painel/blocks', { method: 'POST', body: {
+      professional_id: $('blockProfessional').value ? Number($('blockProfessional').value) : null,
+      date: $('blockDate').value, start_time: $('blockStart').value,
+      end_time: $('blockEnd').value, reason: $('blockReason').value || null } });
+    e.target.reset(); loadMe();
+  } catch (err) { showError($('error'), err); }
+});
+
+// Apresentação: logo/descrição/endereço/Instagram/WhatsApp.
+// pendingLogo: undefined = não mexeu na logo; null = remover; string = nova imagem (data URL).
+let pendingLogo;
+// Prévia da rota: gera o mesmo link que o cliente abre, a partir do endereço digitado.
+function renderMapsPreview() {
+  const address = $('profileAddress').value.trim();
+  $('mapsPreviewWrap').style.display = address ? 'block' : 'none';
+  if (address)
+    $('mapsPreview').href =
+      `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(address)}`;
+}
+$('profileAddress').addEventListener('input', renderMapsPreview);
+function renderProfile() {
+  pendingLogo = undefined;
+  $('logoFile').value = '';
+  $('profileDescription').value = me.description || '';
+  $('profileAddress').value = me.address || '';
+  renderMapsPreview();
+  $('profileInstagram').value = me.instagram ? '@' + me.instagram : '';
+  $('profileWhatsapp').value = me.whatsapp || '';
+  $('logoPreview').style.display = me.logo ? 'block' : 'none';
+  if (me.logo) $('logoPreview').src = me.logo;
+  $('removeLogo').style.display = me.logo ? 'inline-block' : 'none';
+}
+$('logoFile').addEventListener('change', () => {
+  const file = $('logoFile').files[0];
+  if (!file) return;
+  if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type))
+    return showError($('error'), new Error('Envie uma imagem PNG, JPG ou WebP.'));
+  if (file.size > 1024 * 1024)
+    return showError($('error'), new Error('A logo passou de 1 MB. Envie uma imagem menor.'));
+  const reader = new FileReader();
+  reader.onload = () => {
+    pendingLogo = reader.result;
+    $('logoPreview').src = pendingLogo;
+    $('logoPreview').style.display = 'block';
+    $('removeLogo').style.display = 'inline-block';
+  };
+  reader.readAsDataURL(file);
+});
+$('removeLogo').addEventListener('click', () => {
+  pendingLogo = null;
+  $('logoFile').value = '';
+  $('logoPreview').style.display = 'none';
+  $('removeLogo').style.display = 'none';
+});
+$('profileForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  try {
+    const body = {
+      description: $('profileDescription').value,
+      address: $('profileAddress').value,
+      instagram: $('profileInstagram').value,
+      whatsapp: $('profileWhatsapp').value,
+    };
+    if (pendingLogo !== undefined) body.logo = pendingLogo;
+    await api('/api/painel/profile', { method: 'PUT', body });
+    await loadMe();
+    alert('Apresentação salva! Já está valendo na sua página pública.');
+  } catch (err) { showError($('error'), err); }
+});
+
+(async () => {
+  try {
+    $('agendaDate').value = new Date().toISOString().slice(0, 10);
+    await loadMe(); await loadAgenda(1);
+  } catch (err) { location.href = '/entrar'; }
+})();
+</script>
+</body></html>

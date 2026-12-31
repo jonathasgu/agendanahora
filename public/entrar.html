@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Entrar — AgendaNaHora</title><link rel="stylesheet" href="/style.css"></head>
+<body>
+<header class="top"><div class="wrap"><a class="logo" href="/">Agenda<span>NaHora</span></a></div></header>
+<div class="barber-stripe"></div>
+<div class="wrap"><div class="auth-card">
+  <h1>Entrar</h1>
+  <div class="error" id="error"></div>
+  <form id="form">
+    <div class="field"><label>E-mail</label><input id="email" type="email" required></div>
+    <div class="field"><label>Senha</label><input id="password" type="password" required></div>
+    <button class="btn" style="width:100%">Entrar no painel</button>
+  </form>
+  <p class="muted">Ainda não tem conta? <a href="/criar-conta">Criar grátis</a></p>
+</div></div>
+<script src="/app.js"></script>
+<script>
+document.getElementById('form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  try {
+    await api('/api/login', { method: 'POST', body: {
+      email: document.getElementById('email').value,
+      password: document.getElementById('password').value,
+    }});
+    location.href = '/painel';
+  } catch (err) { showError(document.getElementById('error'), err); }
+});
+</script>
+</body></html>

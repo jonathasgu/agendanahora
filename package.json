@@ -1,0 +1,1 @@
+{"description":"AgendaNaHora — micro-SaaS de agendamento para barbearias e salões (agendanahora.online)","engines":{"node":">=22.5"},"license":"UNLICENSED","main":"server.js","name":"agendanahora","private":true,"scripts":{"start":"node server.js","test":"bash test.sh"},"version":"1.0.0"}

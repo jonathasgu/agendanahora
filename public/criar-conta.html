@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Criar conta — AgendaNaHora</title><link rel="stylesheet" href="/style.css"></head>
+<body>
+<header class="top"><div class="wrap"><a class="logo" href="/">Agenda<span>NaHora</span></a></div></header>
+<div class="barber-stripe"></div>
+<div class="wrap"><div class="auth-card">
+  <h1>Criar sua conta</h1>
+  <p class="muted">14 dias grátis. Sua página fica em <strong>agendanahora.online/<span id="slugPreview">sua-barbearia</span></strong></p>
+  <div class="error" id="error"></div>
+  <form id="form">
+    <div class="field"><label>Nome da barbearia/salão</label><input id="name" required placeholder="Ex.: Barbearia do Zé"></div>
+    <div class="field"><label>Endereço da sua página</label><input id="slug" placeholder="barbearia-do-ze">
+      <small class="muted">Só letras minúsculas, números e hífen. Se deixar vazio, geramos pelo nome.</small></div>
+    <div class="field"><label>Seu e-mail</label><input id="email" type="email" required></div>
+    <div class="field"><label>Senha</label><input id="password" type="password" required minlength="6"></div>
+    <button class="btn" style="width:100%">Criar conta e começar</button>
+  </form>
+  <p class="muted">Já tem conta? <a href="/entrar">Entrar</a></p>
+</div></div>
+<script src="/app.js"></script>
+<script>
+const slugInput = document.getElementById('slug');
+slugInput.addEventListener('input', () => {
+  document.getElementById('slugPreview').textContent = slugInput.value || 'sua-barbearia';
+});
+document.getElementById('form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  try {
+    await api('/api/signup', { method: 'POST', body: {
+      name: document.getElementById('name').value,
+      slug: slugInput.value || undefined,
+      email: document.getElementById('email').value,
+      password: document.getElementById('password').value,
+    }});
+    location.href = '/painel';
+  } catch (err) { showError(document.getElementById('error'), err); }
+});
+</script>
+</body></html>
