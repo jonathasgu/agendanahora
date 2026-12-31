@@ -1,6 +1,9 @@
 <!DOCTYPE html>
-<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Agendar horário — AgendaNaHora</title><link rel="stylesheet" href="/style.css"></head>
+<html lang="pt-BR" data-theme="marinho"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agendar horário — AgendaNaHora</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;500;600;700;800&family=Bebas+Neue&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/style.css"></head>
 <body>
 <!-- Logos de verdade desenhadas em SVG inline (sem internet/CDN): Instagram,
      WhatsApp e Google Maps. Definidas uma vez e reusadas com <use> nos botões. -->
@@ -37,80 +40,103 @@
     <circle cx="12" cy="9.4" r="1.35" fill="#b31412"/>
   </symbol>
 </defs></svg>
+
 <header class="top"><div class="wrap"><a class="logo" href="/">Agenda<span>NaHora</span></a></div></header>
 <div class="barber-stripe"></div>
 <div class="wrap">
+  <div id="loading" class="loading">
+    <div class="font-display">Abrindo a barbearia…</div>
+    <p>Carregando serviços, equipe e horários.</p>
+  </div>
+  <div id="page" style="display:none">
   <div class="shop-head">
-    <div class="shop-head-row">
-      <img id="shopLogo" class="shop-logo" alt="" style="display:none">
-      <div id="shopLogoFallback" class="shop-logo shop-logo-fallback" aria-hidden="true">✂️</div>
-      <div>
-        <h1 id="shopName" class="shop-name">Carregando…</h1>
-        <p id="shopDescription" class="shop-description" style="display:none"></p>
+    <div class="barber-stripe"></div>
+    <div class="shop-head-body">
+      <div class="shop-head-row">
+        <img id="shopLogo" class="shop-logo" alt="" style="display:none">
+        <div id="shopLogoFallback" class="shop-logo shop-logo-fallback" aria-hidden="true">✂</div>
+        <div>
+          <h1 id="shopName" class="shop-name"></h1>
+          <p id="shopDescription" class="shop-description" style="display:none"></p>
+        </div>
+      </div>
+      <div class="chips">
+        <a id="addressChip" class="chip" target="_blank" rel="noopener noreferrer" style="display:none"><svg class="brand-icon" aria-hidden="true" focusable="false"><use href="#icon-google-maps"/></svg><span id="addressText" style="text-decoration:underline"></span></a>
+        <span class="chip" id="hoursChip" style="display:none"><span class="dot"></span><span id="hoursText"></span></span>
+        <a id="mapsLink" class="chip maps" target="_blank" rel="noopener noreferrer" style="display:none"><svg class="brand-icon" aria-hidden="true" focusable="false"><use href="#icon-google-maps"/></svg><span>Ver rota no Google Maps</span></a>
+        <a id="instagramLink" class="chip instagram" target="_blank" rel="noopener noreferrer" style="display:none"><svg class="brand-icon" aria-hidden="true" focusable="false"><use href="#icon-instagram"/></svg><span id="instagramLabel">Instagram</span></a>
+        <a id="whatsappLink" class="chip whatsapp" target="_blank" rel="noopener noreferrer" style="display:none"><svg class="brand-icon" aria-hidden="true" focusable="false"><use href="#icon-whatsapp"/></svg><span id="whatsappLabel">WhatsApp</span></a>
       </div>
     </div>
-    <div class="chips">
-      <span class="chip" id="addressChip" style="display:none"><svg class="brand-icon" aria-hidden="true" focusable="false"><use href="#icon-google-maps"/></svg><span id="addressText"></span></span>
-      <span class="chip hours" id="hoursChip" style="display:none"><span class="dot"></span><span id="hoursText"></span></span>
-      <a id="mapsLink" class="chip maps" target="_blank" rel="noopener noreferrer" style="display:none"><svg class="brand-icon" aria-hidden="true" focusable="false"><use href="#icon-google-maps"/></svg><span>Ver rota no Google Maps</span></a>
-      <span class="social-links">
-        <a id="instagramLink" class="chip instagram" target="_blank" rel="noopener noreferrer" style="display:none"><svg class="brand-icon" aria-hidden="true" focusable="false"><use href="#icon-instagram"/></svg><span id="instagramLabel">Instagram</span></a>
-        <a id="whatsappLink" class="chip whatsapp" target="_blank" rel="noopener noreferrer" style="display:none"><svg class="brand-icon" aria-hidden="true" focusable="false"><use href="#icon-whatsapp"/></svg><span>WhatsApp</span></a>
-      </span>
-    </div>
   </div>
-  <div class="error" id="error"></div>
+  <div class="error" id="error" role="alert"></div>
+
+  <div id="emptyShop" class="empty-day" style="display:none;margin-top:28px">
+    A barbearia ainda não cadastrou serviços e profissionais. Volte em breve.
+  </div>
 
   <div id="booking" class="booking-grid">
     <div>
       <section class="step">
         <h3 class="step-title"><span class="step-num">1</span> Escolha os serviços</h3>
         <p class="step-help">Pode marcar mais de um — ex.: corte + barba + sobrancelha no mesmo horário. O preço e o tempo somam.</p>
-        <div class="step-body"><div class="options" id="services"></div></div>
-        <p id="servicesSummary" class="services-summary"></p>
+        <div class="options" id="services"></div>
+        <div id="totalBar"></div>
       </section>
 
       <section class="step">
         <h3 class="step-title"><span class="step-num">2</span> Com quem você quer cortar?</h3>
-        <div class="step-body"><div class="pros" id="professionals"></div></div>
+        <div class="pros" id="professionals"></div>
       </section>
 
       <section class="step">
         <h3 class="step-title"><span class="step-num">3</span> Dia e horário livre</h3>
-        <div class="step-body">
-          <div class="days" id="days"></div>
-          <p class="slots-title" id="slotsTitle"></p>
-          <div class="slots" id="slots"><span class="muted">Escolha serviço(s), profissional e dia.</span></div>
-        </div>
+        <div class="days" id="days"></div>
+        <p class="slots-title" id="slotsTitle"></p>
+        <div id="slotsArea"></div>
       </section>
     </div>
 
     <aside class="summary-card">
       <h3 class="step-title"><span class="step-num">4</span> Seus dados</h3>
-      <form id="form">
-        <div class="field"><label>Seu nome</label><input id="clientName" required placeholder="Ex.: Jonathas"></div>
-        <div class="field"><label>WhatsApp (com DDD)</label><input id="clientWhatsapp" required placeholder="Ex.: 62 99999-0000"></div>
-        <div class="field"><label>Observação <span class="muted" style="font-weight:normal">(opcional)</span></label>
-          <textarea id="clientNotes" rows="2" maxlength="300"
-            placeholder="Ex.: prefiro máquina 2, degradê baixo…"></textarea></div>
+      <form id="form" novalidate>
+        <div class="field"><label for="clientName">Seu nome</label>
+          <input id="clientName" placeholder="Ex.: Jonathas" autocomplete="name"></div>
+        <div class="field"><label for="clientWhatsapp">WhatsApp (com DDD)</label>
+          <input id="clientWhatsapp" placeholder="Ex.: 62 99999-0000" inputmode="tel" autocomplete="tel"></div>
+        <div class="field"><label for="clientNotes">Observação (opcional)
+          <span class="char-count" id="notesCount">0/300</span></label>
+          <textarea id="clientNotes" rows="3" maxlength="300"
+            placeholder="Ex.: prefiro máquina 2, degradê baixo…"></textarea>
+          <p class="field-help">Conte algo que o barbeiro precisa saber — ele vê junto do seu horário no painel.</p></div>
         <div class="summary-rows" id="summaryRows"></div>
         <div class="summary-total"><span class="k">Total no local</span><span class="v" id="summaryTotal">R$ 0,00</span></div>
-        <p id="bookingSummary" class="booking-summary"></p>
-        <button class="btn" style="width:100%;margin-top:14px;padding:16px">Confirmar agendamento</button>
-        <p class="pay-note" id="payNote"></p>
+        <div class="error" id="formError" role="alert"></div>
+        <button class="btn" id="confirmBtn" style="width:100%;margin-top:14px;padding:15px">Confirmar agendamento</button>
+        <p class="pay-note">Sem baixar app e sem ficar trocando mensagem: marcou, tá na agenda da barbearia.</p>
       </form>
     </aside>
   </div>
 
   <div id="done" style="display:none">
     <div class="done-card">
-      <div class="done-check">✓</div>
-      <h2>Horário marcado!</h2>
-      <p id="doneText"></p>
-      <p id="doneAddress" class="done-address" style="display:none"></p>
-      <p><a id="doneMapsLink" class="chip maps" target="_blank" rel="noopener noreferrer" style="display:none"><svg class="brand-icon" aria-hidden="true" focusable="false"><use href="#icon-google-maps"/></svg><span>Ver rota no Google Maps</span></a></p>
-      <button class="btn secondary" onclick="location.reload()">Marcar outro horário</button>
+      <div class="barber-stripe"></div>
+      <div class="done-body">
+        <div class="done-check" aria-hidden="true">✓</div>
+        <h2>Horário marcado!</h2>
+        <p class="done-intro" id="doneIntro"></p>
+        <div class="done-summary" id="doneSummary"></div>
+        <a id="doneMapsLink" class="done-route" target="_blank" rel="noopener noreferrer" style="display:none">
+          <span class="route-line"><svg class="brand-icon" aria-hidden="true" focusable="false"><use href="#icon-google-maps"/></svg>Ver rota no Google Maps</span>
+          <span class="route-address" id="doneAddress"></span>
+        </a>
+        <p class="done-note" id="doneNote"></p>
+        <div class="done-actions">
+          <button class="btn" id="againBtn" type="button">Marcar outro horário</button>
+        </div>
+      </div>
     </div>
+  </div>
   </div>
 </div>
 <footer>AgendaNaHora · agendanahora.online</footer>
@@ -120,10 +146,6 @@ const slug = location.pathname.slice(1);
 let shop, professionalId, slot, selectedDate;
 const selectedServices = new Set();
 const $ = (id) => document.getElementById(id);
-const DOW = ['DOM', 'SEG', 'TER', 'QUA', 'QUI', 'SEX', 'SÁB'];
-const DOW_FULL = ['domingo', 'segunda-feira', 'terça-feira', 'quarta-feira', 'quinta-feira', 'sexta-feira', 'sábado'];
-const MONTHS = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
-const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
 function servicesTotals() {
   const chosen = shop.services.filter((s) => selectedServices.has(s.id));
@@ -133,113 +155,128 @@ function servicesTotals() {
     duration: chosen.reduce((sum, s) => sum + s.duration_min, 0),
   };
 }
-function paymentMethodsText() {
-  const labels = { dinheiro: 'dinheiro', cartao: 'cartão', pix: 'Pix' };
-  const methods = (shop && shop.payment_methods && shop.payment_methods.length)
-    ? shop.payment_methods : ['dinheiro', 'cartao', 'pix'];
-  const names = methods.map((m) => labels[m] || m);
-  const list = names.length > 1
-    ? `${names.slice(0, -1).join(', ')} e ${names[names.length - 1]}` : names[0];
-  return `Formas de pagamento: ${list}`;
-}
 function professionalName() {
   const p = (shop.professionals || []).find((x) => x.id === professionalId);
   return p ? p.name : null;
 }
-function whenText() {
-  if (!selectedDate) return null;
-  const d = new Date(selectedDate + 'T12:00:00');
-  const base = `${DOW_FULL[d.getDay()]}, ${d.getDate()} de ${MONTHS[d.getMonth()]}`;
-  return slot ? `${base} às ${slot}` : `${base} — escolha o horário`;
-}
 function renderSummary() {
   const { chosen, price, duration } = servicesTotals();
-  $('servicesSummary').innerHTML = chosen.length
-    ? `${chosen.length} ${chosen.length === 1 ? 'serviço' : 'serviços'} · ${duration} min no total · <strong>${brl(price)}</strong>`
-    : 'Nenhum serviço selecionado ainda.';
+  $('totalBar').innerHTML = chosen.length
+    ? `<div class="total-bar"><span>${chosen.length} ${chosen.length === 1 ? 'serviço' : 'serviços'} · ${duration} min no total</span><span class="total-value">${brl(price)}</span></div>`
+    : '<div class="no-service">Marque pelo menos um serviço para ver os horários livres.</div>';
   const rows = [];
   if (chosen.length)
     rows.push(...chosen.map((s) =>
       `<div class="summary-row"><span class="k">${esc(s.name)} · ${s.duration_min} min</span><span class="v">${brl(s.price_cents)}</span></div>`));
   else
-    rows.push('<div class="summary-row"><span class="k">Serviços</span><span class="v">escolha ao lado</span></div>');
+    rows.push('<div class="summary-row"><span class="k">Serviços</span><span class="v">nenhum marcado</span></div>');
   rows.push(`<div class="summary-row"><span class="k">Profissional</span><span class="v">${esc(professionalName() || '—')}</span></div>`);
-  rows.push(`<div class="summary-row"><span class="k">Quando</span><span class="v">${esc(whenText() || '—')}</span></div>`);
-  rows.push(`<div class="summary-row"><span class="k">Tempo total</span><span class="v">${duration ? duration + ' min' : '—'}</span></div>`);
+  let when = '—';
+  if (selectedDate) {
+    when = longDate(selectedDate) + (slot && duration
+      ? ` · ${slot}–${toHHMM(toMin(slot) + duration)}` : ' · escolha o horário');
+  }
+  rows.push(`<div class="summary-row"><span class="k">Quando</span><span class="v">${esc(when)}</span></div>`);
+  if (duration)
+    rows.push(`<div class="summary-row"><span class="k">Tempo total</span><span class="v">${duration} min</span></div>`);
+  rows.push(`<div class="summary-row"><span class="k">Formas de pagamento</span><span class="v">${esc(paymentLabel(shop.payment_methods))}</span></div>`);
+  const notes = $('clientNotes').value.trim();
+  if (notes)
+    rows.push(`<div class="summary-row"><span class="k">Observação</span><span class="v">${esc(notes)}</span></div>`);
   $('summaryRows').innerHTML = rows.join('');
-  $('summaryTotal').textContent = brl(price);
-  // resumo final, junto do botão de confirmar: tempo, valor e como pode pagar
-  $('bookingSummary').textContent = chosen.length
-    ? `Tempo total: ${duration} min · Valor total: ${brl(price)} · ${paymentMethodsText()}`
-    : paymentMethodsText();
-  $('payNote').textContent = `${paymentMethodsText()} · você paga no local, sem taxa de agendamento.`;
+  $('summaryTotal').textContent = chosen.length ? brl(price) : '—';
 }
 
 async function loadSlots() {
   const title = $('slotsTitle');
-  if (selectedDate) {
-    const d = new Date(selectedDate + 'T12:00:00');
-    title.textContent = `📅 ${DOW_FULL[d.getDay()][0].toUpperCase() + DOW_FULL[d.getDay()].slice(1)}, ${d.getDate()} de ${MONTHS[d.getMonth()]}${professionalName() ? ' · com ' + professionalName() : ''}`;
-  } else title.textContent = '';
-  if (!selectedServices.size || !professionalId || !selectedDate) {
-    $('slots').innerHTML = '<span class="muted">Escolha serviço(s), profissional e dia.</span>';
-    slot = null; renderSummary();
+  title.innerHTML = selectedDate
+    ? `<span class="accent">▦</span> ${esc(longDate(selectedDate))}${professionalName() ? ' · com ' + esc(professionalName()) : ''}`
+    : '';
+  slot = null;
+  if (!selectedServices.size) {
+    $('slotsArea').innerHTML = '<div class="no-slots">Marque pelo menos um serviço no passo 1 para ver os horários livres.</div>';
+    renderSummary();
     return;
   }
+  if (!professionalId || !selectedDate) {
+    $('slotsArea').innerHTML = '<div class="no-slots">Escolha o profissional e o dia para ver os horários livres.</div>';
+    renderSummary();
+    return;
+  }
+  $('slotsArea').innerHTML = '<div class="no-slots">Buscando horários…</div>';
   const ids = [...selectedServices].join(',');
-  const { slots } = await api(`/api/shop/${slug}/slots?service_ids=${ids}&professional_id=${professionalId}&date=${selectedDate}`);
-  slot = null;
+  let data;
+  try {
+    data = await api(`/api/shop/${slug}/slots?service_ids=${ids}&professional_id=${professionalId}&date=${selectedDate}`);
+  } catch (err) {
+    $('slotsArea').innerHTML = '<div class="no-slots">Não deu para buscar os horários. Toque em outro dia para tentar de novo.</div>';
+    renderSummary();
+    return;
+  }
   const { duration } = servicesTotals();
-  $('slots').innerHTML = slots.length
-    ? slots.map((s) => `<button type="button" class="slot" data-slot="${s}">${s}</button>`).join('')
-    : `<div class="no-slots" style="grid-column:1/-1">Nenhum horário livre nesse dia${professionalName() ? ' com ' + esc(professionalName()) : ''} para ${duration} min de atendimento. Tente outro dia, outro profissional ou menos serviços.</div>`;
-  document.querySelectorAll('.slot').forEach((b) => b.addEventListener('click', () => {
-    document.querySelectorAll('.slot').forEach((x) => x.classList.remove('selected'));
-    b.classList.add('selected'); slot = b.dataset.slot; renderSummary();
-  }));
+  if (data.closed) {
+    $('slotsArea').innerHTML = '<div class="no-slots">A barbearia não abre nesse dia. Escolha outro dia acima.</div>';
+  } else if (!data.grid.length || !data.grid.some((g) => g.available)) {
+    $('slotsArea').innerHTML = (data.grid.length
+      ? `<div class="slots">${data.grid.map((g) =>
+          `<button type="button" class="slot" disabled aria-disabled="true">${g.time}</button>`).join('')}</div>`
+      : '')
+      + `<div class="no-slots" style="margin-top:10px">Nenhum horário livre nesse dia${professionalName() ? ' com ' + esc(professionalName()) : ''} para ${duration} min de atendimento. Tente outro dia, outro profissional ou menos serviços.</div>`;
+  } else {
+    $('slotsArea').innerHTML =
+      `<div class="slots">${data.grid.map((g) => g.available
+        ? `<button type="button" class="slot" data-slot="${g.time}" aria-pressed="false">${g.time}</button>`
+        : `<button type="button" class="slot" disabled aria-disabled="true">${g.time}</button>`).join('')}</div>
+       <p class="slots-legend">Horário riscado já está ocupado, bloqueado ou passou — ele não pode ser marcado de novo.</p>`;
+    document.querySelectorAll('.slot[data-slot]').forEach((b) => b.addEventListener('click', () => {
+      document.querySelectorAll('.slot').forEach((x) => { x.classList.remove('selected'); x.setAttribute('aria-pressed', 'false'); });
+      b.classList.add('selected'); b.setAttribute('aria-pressed', 'true');
+      slot = b.dataset.slot; renderSummary();
+    }));
+  }
   renderSummary();
 }
 
 function renderDays() {
   const hours = {};
   (shop.working_hours || []).forEach((h) => { hours[h.weekday] = h; });
-  const today = new Date(); today.setHours(12, 0, 0, 0);
+  const today = todayIso();
   const cards = [];
   for (let i = 0; i < 14; i++) {
-    const d = new Date(today); d.setDate(today.getDate() + i);
+    const value = addDays(today, i);
+    const d = new Date(value + 'T12:00:00');
     const wh = hours[d.getDay()];
     const closed = wh ? !!wh.closed : d.getDay() === 0;
-    const value = iso(d);
-    cards.push(`<button type="button" class="day${value === selectedDate ? ' selected' : ''}" data-date="${value}" ${closed ? 'disabled' : ''}>
-      <span class="dow">${DOW[d.getDay()]}</span><span class="dnum">${String(d.getDate()).padStart(2, '0')}</span>
+    cards.push(`<button type="button" class="day${value === selectedDate ? ' selected' : ''}" data-date="${value}"
+      aria-pressed="${value === selectedDate}" ${closed ? 'disabled aria-disabled="true"' : ''}>
+      <span class="dow">${DOW[d.getDay()].toLowerCase()}</span><span class="dnum">${d.getDate()}</span>
       <span class="dtag">${closed ? 'fechado' : i === 0 ? 'hoje' : ''}</span></button>`);
   }
   $('days').innerHTML = cards.join('');
   document.querySelectorAll('.day:not(:disabled)').forEach((b) =>
     b.addEventListener('click', () => {
-      document.querySelectorAll('.day').forEach((x) => x.classList.remove('selected'));
-      b.classList.add('selected'); selectedDate = b.dataset.date; loadSlots();
+      selectedDate = b.dataset.date;
+      renderDays();
+      loadSlots();
     }));
 }
+
 function hoursChipText() {
   const open = (shop.working_hours || []).filter((h) => !h.closed);
   if (!open.length) return null;
-  const first = open[0], last = open[open.length - 1];
+  const first = open[0];
   const sameTime = open.every((h) => h.open_time === first.open_time && h.close_time === first.close_time);
-  const days = open.length === 1
-    ? DOW_FULL[first.weekday]
-    : `${DOW[first.weekday].toLowerCase()} a ${DOW[last.weekday].toLowerCase()}`;
-  return sameTime
-    ? `${days} · ${first.open_time} às ${first.close_time}`
-    : `${days} · abre ${first.open_time}`;
+  let text = sameTime ? `${first.open_time} às ${first.close_time}` : `abre ${first.open_time}`;
+  if (shop.lunch_start && shop.lunch_end) text += ` · almoço ${shop.lunch_start}–${shop.lunch_end}`;
+  return text;
 }
 
 (async () => {
   try {
     shop = await api(`/api/shop/${slug}`);
+    applyTheme(shop.theme);
     document.title = `Agendar — ${shop.name}`;
     $('shopName').textContent = shop.name;
-    // apresentação: logo, descrição, endereço e botões das redes (só o que o dono preencheu)
     if (shop.logo) {
       $('shopLogo').src = shop.logo; $('shopLogo').alt = `Logo de ${shop.name}`;
       $('shopLogo').style.display = 'block'; $('shopLogoFallback').style.display = 'none';
@@ -247,6 +284,7 @@ function hoursChipText() {
     if (shop.description) { $('shopDescription').textContent = shop.description; $('shopDescription').style.display = 'block'; }
     if (shop.address) {
       $('addressText').textContent = shop.address;
+      if (shop.maps_url) $('addressChip').href = shop.maps_url;
       $('addressChip').style.display = 'inline-flex';
     }
     const hoursText = hoursChipText();
@@ -262,74 +300,151 @@ function hoursChipText() {
     }
     if (shop.whatsapp_url) {
       $('whatsappLink').href = shop.whatsapp_url;
+      $('whatsappLabel').textContent = `WhatsApp ${shop.whatsapp_display || formatWhatsapp(shop.whatsapp)}`;
       $('whatsappLink').style.display = 'inline-flex';
     }
-    if (!shop.active) { showError($('error'), new Error('Agendamento online temporariamente indisponível nesta barbearia.')); $('booking').style.display = 'none'; return; }
+    $('loading').style.display = 'none';
+    $('page').style.display = 'block';
+    if (!shop.active) {
+      showError($('error'), new Error('Agendamento online temporariamente indisponível nesta barbearia.'));
+      $('booking').style.display = 'none';
+      return;
+    }
+    if (!shop.services.length || !shop.professionals.length) {
+      $('booking').style.display = 'none';
+      $('emptyShop').style.display = 'block';
+      return;
+    }
     $('services').innerHTML = shop.services.map((s) =>
       `<button type="button" class="option" data-id="${s.id}" aria-pressed="false">
         <span class="svc-top"><span class="svc-check"></span><span class="svc-name">${esc(s.name)}</span>
         <span class="svc-price">${brl(s.price_cents)}</span></span>
-        ${s.description ? `<span class="svc-desc" style="display:block">${esc(s.description)}</span>` : ''}
-        <span class="svc-duration" style="display:block">◷ ${s.duration_min} min</span>
+        ${s.description ? `<span class="svc-desc">${esc(s.description)}</span>` : ''}
+        <span class="svc-duration">◷ ${s.duration_min} min<span class="chosen" style="display:none"> · escolhido</span></span>
       </button>`).join('');
     $('professionals').innerHTML = shop.professionals.map((p) =>
       `<button type="button" class="pro" data-id="${p.id}" aria-pressed="false">
         <span class="pro-initial">${esc((p.name || '?').trim()[0].toUpperCase())}</span>
-        <span><span class="pro-name" style="display:block">${esc(p.name)}</span>
-        ${p.role ? `<span class="pro-role" style="display:block">${esc(p.role)}</span>` : ''}</span>
+        <span><span class="pro-name">${esc(p.name)}</span>
+        ${p.role ? `<span class="pro-role">${esc(p.role)}</span>` : ''}</span>
       </button>`).join('');
-    // serviços: seleção múltipla (toca para marcar/desmarcar)
     document.querySelectorAll('#services .option').forEach((b) =>
       b.addEventListener('click', () => {
         const id = Number(b.dataset.id);
         const check = b.querySelector('.svc-check');
-        if (selectedServices.has(id)) { selectedServices.delete(id); b.classList.remove('selected'); check.textContent = ''; b.setAttribute('aria-pressed', 'false'); }
-        else { selectedServices.add(id); b.classList.add('selected'); check.textContent = '✓'; b.setAttribute('aria-pressed', 'true'); }
-        renderSummary(); loadSlots();
+        const chosenTag = b.querySelector('.chosen');
+        if (selectedServices.has(id)) {
+          selectedServices.delete(id); b.classList.remove('selected');
+          check.textContent = ''; b.setAttribute('aria-pressed', 'false');
+          if (chosenTag) chosenTag.style.display = 'none';
+        } else {
+          selectedServices.add(id); b.classList.add('selected');
+          check.textContent = '✓'; b.setAttribute('aria-pressed', 'true');
+          if (chosenTag) chosenTag.style.display = 'inline';
+        }
+        loadSlots();
       }));
-    // profissional: seleção única
     document.querySelectorAll('#professionals .pro').forEach((b) =>
       b.addEventListener('click', () => {
         document.querySelectorAll('#professionals .pro').forEach((x) => { x.classList.remove('selected'); x.setAttribute('aria-pressed', 'false'); });
         b.classList.add('selected'); b.setAttribute('aria-pressed', 'true');
-        professionalId = Number(b.dataset.id); loadSlots();
+        professionalId = Number(b.dataset.id);
+        loadSlots();
       }));
-    // dia: grade de cards, começando hoje (ou próximo dia aberto)
+    // padrão: primeiro serviço e primeiro profissional marcados, primeiro dia aberto
+    const firstService = document.querySelector('#services .option');
+    if (firstService) firstService.click();
+    const firstPro = document.querySelector('#professionals .pro');
+    if (firstPro) firstPro.click();
     const hours = {};
     (shop.working_hours || []).forEach((h) => { hours[h.weekday] = h; });
-    const today = new Date(); today.setHours(12, 0, 0, 0);
+    const today = todayIso();
     for (let i = 0; i < 14; i++) {
-      const d = new Date(today); d.setDate(today.getDate() + i);
-      const wh = hours[d.getDay()];
-      if (!(wh ? wh.closed : d.getDay() === 0)) { selectedDate = iso(d); break; }
+      const value = addDays(today, i);
+      const wh = hours[new Date(value + 'T12:00:00').getDay()];
+      if (!(wh ? wh.closed : new Date(value + 'T12:00:00').getDay() === 0)) { selectedDate = value; break; }
     }
     renderDays();
-    renderSummary();
-  } catch (err) { $('shopName').textContent = 'Barbearia não encontrada'; showError($('error'), err); $('booking').style.display = 'none'; }
+    loadSlots();
+  } catch (err) {
+    $('loading').innerHTML = '<div class="font-display">Barbearia não encontrada</div><p>Confira o link e tente de novo.</p>';
+  }
 })();
+
+$('clientNotes').addEventListener('input', () => {
+  $('notesCount').textContent = `${$('clientNotes').value.length}/300`;
+  renderSummary();
+});
 
 $('form').addEventListener('submit', async (e) => {
   e.preventDefault();
-  if (!selectedServices.size || !professionalId || !slot) return showError($('error'), new Error('Escolha pelo menos um serviço, o profissional e o horário.'));
+  hideError($('formError'));
+  const fail = (msg) => showError($('formError'), new Error(msg));
+  if (!selectedServices.size) return fail('Escolha pelo menos um serviço para continuar.');
+  if (!professionalId) return fail('Escolha um profissional.');
+  if (!slot) return fail('Escolha um horário livre para continuar.');
+  const name = $('clientName').value.trim();
+  if (name.length < 2) return fail('Informe seu nome para a barbearia saber quem vem.');
+  const whatsapp = $('clientWhatsapp').value.trim();
+  if (whatsapp.replace(/\D/g, '').length < 8) return fail('Informe um WhatsApp válido, com DDD.');
+  const btn = $('confirmBtn');
+  btn.disabled = true; btn.textContent = 'Confirmando…';
   try {
     const r = await api(`/api/shop/${slug}/book`, { method: 'POST', body: {
-      service_ids: [...selectedServices], professional_id: professionalId, date: selectedDate, start_time: slot,
-      client_name: $('clientName').value, client_whatsapp: $('clientWhatsapp').value,
+      service_ids: [...selectedServices], professional_id: professionalId,
+      date: selectedDate, start_time: slot,
+      client_name: name, client_whatsapp: whatsapp,
       notes: $('clientNotes').value.trim() || null,
     }});
-    const names = r.services.map((s) => s.name).join(' + ');
-    $('doneText').textContent = `${names} em ${r.date.split('-').reverse().join('/')} às ${r.start_time} (${r.total_duration_min} min · ${brl(r.total_price_cents)}) na ${shop.name}. ${paymentMethodsText()}. Te esperamos!`;
-    // localização clicável na confirmação, para a pessoa ver onde fica o local
+    $('doneIntro').textContent = `${r.client_name || name}, seu horário na ${r.shop_name || shop.name} está confirmado.`;
+    const rows = [];
+    rows.push(`<div class="summary-row"><span class="k">${r.services.length > 1 ? 'Serviços' : 'Serviço'}</span>
+      <span class="v">${r.services.map((s) => `${esc(s.name)} <span class="muted">· ${brl(s.price_cents)}</span>`).join('<br>')}</span></div>`);
+    rows.push(`<div class="summary-row"><span class="k">Profissional</span><span class="v">${esc(r.professional_name || professionalName() || '')}</span></div>`);
+    rows.push(`<div class="summary-row"><span class="k">Dia</span><span class="v">${esc(longDate(r.date))}</span></div>`);
+    rows.push(`<div class="summary-row"><span class="k">Horário</span><span class="v">${r.start_time} – ${r.end_time}</span></div>`);
+    if (r.notes)
+      rows.push(`<div class="summary-row"><span class="k">Observação</span><span class="v">${esc(r.notes)}</span></div>`);
+    rows.push(`<div class="summary-row" style="border-top:1px solid var(--border-soft);padding-top:10px">
+      <span class="k">Valor</span><span class="done-value">${brl(r.total_price_cents)}</span></div>`);
+    rows.push(`<div class="summary-row"><span class="k">Formas de pagamento</span>
+      <span class="v">${esc(paymentLabel(r.payment_methods || shop.payment_methods))}</span></div>`);
+    $('doneSummary').innerHTML = rows.join('');
     const doneMapsUrl = r.maps_url || shop.maps_url;
     const doneAddress = r.address || shop.address;
-    if (doneMapsUrl) {
-      if (doneAddress) { $('doneAddress').innerHTML = '<svg class="brand-icon" aria-hidden="true" focusable="false"><use href="#icon-google-maps"/></svg><span>' + esc(doneAddress) + '</span>'; $('doneAddress').style.display = 'flex'; }
+    if (doneMapsUrl && doneAddress) {
+      $('doneAddress').textContent = doneAddress;
       $('doneMapsLink').href = doneMapsUrl;
-      $('doneMapsLink').style.display = 'inline-flex';
+      $('doneMapsLink').style.display = 'flex';
+    } else {
+      $('doneMapsLink').style.display = 'none';
     }
-    $('booking').style.display = 'none'; $('done').style.display = 'block';
+    const whatsUrl = r.whatsapp_url || shop.whatsapp_url;
+    const whatsDisplay = r.whatsapp_display || shop.whatsapp_display || formatWhatsapp(shop.whatsapp);
+    $('doneNote').innerHTML = 'Chegue uns 5 minutos antes. Precisou remarcar? '
+      + (whatsUrl
+        ? `Chama a barbearia no <a href="${esc(whatsUrl)}" target="_blank" rel="noopener noreferrer">WhatsApp ${esc(whatsDisplay)}</a>.`
+        : 'Chama a barbearia.');
+    $('booking').style.display = 'none';
+    $('done').style.display = 'block';
     window.scrollTo({ top: 0, behavior: 'smooth' });
-  } catch (err) { showError($('error'), err); loadSlots(); }
+  } catch (err) {
+    fail(err.message || err);
+    loadSlots();
+  } finally {
+    btn.disabled = false; btn.textContent = 'Confirmar agendamento';
+  }
+});
+
+$('againBtn').addEventListener('click', () => {
+  slot = null;
+  $('clientNotes').value = '';
+  $('notesCount').textContent = '0/300';
+  hideError($('formError'));
+  $('done').style.display = 'none';
+  $('booking').style.display = 'grid';
+  loadSlots();
+  window.scrollTo({ top: 0, behavior: 'smooth' });
 });
 </script>
 </body></html>

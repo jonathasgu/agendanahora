@@ -1,20 +1,32 @@
 <!DOCTYPE html>
-<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Criar conta — AgendaNaHora</title><link rel="stylesheet" href="/style.css"></head>
+<html lang="pt-BR" data-theme="marinho"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Criar conta — AgendaNaHora</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;500;600;700;800&family=Bebas+Neue&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/style.css"></head>
 <body>
 <header class="top"><div class="wrap"><a class="logo" href="/">Agenda<span>NaHora</span></a></div></header>
 <div class="barber-stripe"></div>
 <div class="wrap"><div class="auth-card">
-  <h1>Criar sua conta</h1>
-  <p class="muted">14 dias grátis. Sua página fica em <strong>agendanahora.online/<span id="slugPreview">sua-barbearia</span></strong></p>
-  <div class="error" id="error"></div>
+  <h1>Criar sua barbearia</h1>
+  <p class="muted">14 dias grátis, sem cartão. Leva 1 minuto. Sua página fica em
+    <strong>agendanahora.online/<span id="slugPreview">sua-barbearia</span></strong></p>
+  <div class="error" id="error" role="alert"></div>
   <form id="form">
-    <div class="field"><label>Nome da barbearia/salão</label><input id="name" required placeholder="Ex.: Barbearia do Zé"></div>
-    <div class="field"><label>Endereço da sua página</label><input id="slug" placeholder="barbearia-do-ze">
+    <div class="field"><label for="name">Nome da barbearia/salão</label>
+      <input id="name" required placeholder="Ex.: Barbearia do Zé" autocomplete="organization"></div>
+    <div class="field"><label for="slug">Endereço da sua página</label>
+      <input id="slug" placeholder="barbearia-do-ze">
       <small class="muted">Só letras minúsculas, números e hífen. Se deixar vazio, geramos pelo nome.</small></div>
-    <div class="field"><label>Seu e-mail</label><input id="email" type="email" required></div>
-    <div class="field"><label>Senha</label><input id="password" type="password" required minlength="6"></div>
-    <button class="btn" style="width:100%">Criar conta e começar</button>
+    <div class="field"><label for="email">Seu e-mail</label>
+      <input id="email" type="email" required autocomplete="email" placeholder="voce@email.com"></div>
+    <div class="field"><label for="whatsapp">WhatsApp da barbearia (com DDD)</label>
+      <input id="whatsapp" placeholder="Ex.: 62 99999-0000" inputmode="tel" autocomplete="tel">
+      <small class="muted">Aparece como botão na sua página para o cliente falar com você. Pode preencher depois no painel.</small></div>
+    <div class="field"><label for="password">Senha</label>
+      <input id="password" type="password" required minlength="6" autocomplete="new-password"
+        placeholder="Mínimo 6 caracteres"></div>
+    <button class="btn" style="width:100%">Criar conta e começar →</button>
   </form>
   <p class="muted">Já tem conta? <a href="/entrar">Entrar</a></p>
 </div></div>
@@ -31,6 +43,7 @@ document.getElementById('form').addEventListener('submit', async (e) => {
       name: document.getElementById('name').value,
       slug: slugInput.value || undefined,
       email: document.getElementById('email').value,
+      whatsapp: document.getElementById('whatsapp').value || undefined,
       password: document.getElementById('password').value,
     }});
     location.href = '/painel';

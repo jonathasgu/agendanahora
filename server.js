@@ -31,6 +31,24 @@ function normalizePaymentMethods(value) {
   if (!list.length || list.some((m) => !PAYMENT_METHODS.includes(m))) return null;
   return PAYMENT_METHODS.filter((m) => list.includes(m));
 }
+// Paletas de cores de fundo que o dono escolhe na aba Apresentação.
+// 'marinho' é o fundo escuro atual (padrão); as outras são opções do dono.
+const THEMES = ['marinho', 'creme', 'grafite', 'verde', 'vinho', 'ceu'];
+const shopTheme = (shop) => (THEMES.includes(shop.theme) ? shop.theme : 'marinho');
+
+// "Agora" no fuso da barbearia (America/Sao_Paulo), independente do fuso do
+// servidor — antes os horários de hoje eram cortados em UTC e de manhã o
+// cliente não conseguia marcar para a manhã do mesmo dia.
+const TZ = 'America/Sao_Paulo';
+function nowInShopTz() {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  }).formatToParts(new Date());
+  const v = Object.fromEntries(parts.map((x) => [x.type, x.value]));
+  return { date: `${v.year}-${v.month}-${v.day}`, minutes: Number(v.hour) * 60 + Number(v.minute) };
+}
+const todayInShopTz = () => nowInShopTz().date;
 const paymentMethodsLabel = (shop) => {
   const labels = paymentMethods(shop).map((m) => PAYMENT_LABELS[m]);
   return labels.length > 1
@@ -100,6 +118,13 @@ function normalizeWhatsapp(value) {
   if ((digits.length === 12 || digits.length === 13) && digits.startsWith('55')) return digits;
   return undefined; // inválido
 }
+// "(62) 99999-1234" para exibir; o banco guarda só dígitos com 55.
+function formatWhatsapp(digits) {
+  const d = String(digits || '').replace(/\D/g, '').replace(/^55(?=\d{10,11}$)/, '');
+  if (d.length === 11) return `(${d.slice(0, 2)}) ${d.slice(2, 7)}-${d.slice(7)}`;
+  if (d.length === 10) return `(${d.slice(0, 2)}) ${d.slice(2, 6)}-${d.slice(6)}`;
+  return digits || null;
+}
 const instagramUrl = (shop) => (shop.instagram ? `https://instagram.com/${shop.instagram}` : null);
 const whatsappUrl = (shop) => (shop.whatsapp ? `https://wa.me/${shop.whatsapp}` : null);
 // Rota até o endereço cadastrado pelo dono, sem chave de API do Google Maps.
@@ -113,6 +138,10 @@ function shopProfile(shop) {
     address: shop.address || null,
     instagram: shop.instagram || null,
     whatsapp: shop.whatsapp || null,
+    whatsapp_display: formatWhatsapp(shop.whatsapp),
+    theme: shopTheme(shop),
+    lunch_start: shop.lunch_start || null,
+    lunch_end: shop.lunch_end || null,
     instagram_url: instagramUrl(shop),
     whatsapp_url: whatsappUrl(shop),
     maps_url: mapsUrl(shop),
@@ -140,7 +169,7 @@ function validateLogo(value) {
 // Assinatura: trial de 14 dias; depois precisa estar 'ativo' e dentro do paid_until.
 // A cobrança automática (Mercado Pago/Asaas) entra aqui depois — ver README.
 function subscriptionActive(shop) {
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayInShopTz();
   if (shop.plan_status === 'trial') return !shop.trial_ends_at || shop.trial_ends_at >= today;
   if (shop.plan_status === 'ativo') return !shop.paid_until || shop.paid_until >= today;
   return false;
@@ -167,37 +196,43 @@ function pickServices(shopId, ids) {
 }
 const sumBy = (list, key) => list.reduce((s, x) => s + x[key], 0);
 
-// Horários livres de um profissional num dia, para uma duração total (min).
-// Os horários de início seguem a grade configurada pelo dono
-// (slot_interval_min, ancorada no horário de abertura): com grade de 10 min,
-// um agendamento de 70 min às 9h (até 10h10) libera o próximo início às
-// 10h10; com grade de 30 min, só às 10h30.
-function freeSlots(shop, professionalId, durationMin, date) {
+// Grade de horários de início de um profissional num dia, para uma duração
+// total (min). Retorna TODOS os horários da grade configurada pelo dono
+// (slot_interval_min, ancorada na abertura), cada um com available true/false:
+// ocupado, bloqueado, pausa de almoço ou já passado (no fuso da barbearia)
+// aparece riscado na página, igual ao espaço — não some da lista.
+// excludeAppointmentId: ao remarcar, o próprio agendamento não se bloqueia.
+function slotGrid(shop, professionalId, durationMin, date, excludeAppointmentId = null) {
   const shopId = shop.id;
   const weekday = new Date(date + 'T12:00:00').getDay();
   const wh = db.prepare('SELECT * FROM working_hours WHERE shop_id = ? AND weekday = ?').get(shopId, weekday);
-  if (!wh || wh.closed) return [];
+  if (!wh || wh.closed) return { closed: true, grid: [] };
   const appts = db.prepare(
-    `SELECT start_time, end_time FROM appointments
-     WHERE shop_id = ? AND professional_id = ? AND date = ? AND status != 'cancelado'`
-  ).all(shopId, professionalId, date);
+    `SELECT id, start_time, end_time FROM appointments
+     WHERE shop_id = ? AND professional_id = ? AND date = ? AND status NOT IN ('cancelado', 'faltou')`
+  ).all(shopId, professionalId, date).filter((a) => a.id !== excludeAppointmentId);
   const blocks = db.prepare(
     `SELECT start_time, end_time FROM blocks
      WHERE shop_id = ? AND date = ? AND (professional_id IS NULL OR professional_id = ?)`
   ).all(shopId, date, professionalId);
   const busy = [...appts, ...blocks].map((b) => [toMin(b.start_time), toMin(b.end_time)]);
-  const now = new Date();
-  const isToday = date === now.toISOString().slice(0, 10);
-  const nowMin = now.getHours() * 60 + now.getMinutes();
-  const slots = [];
+  if (shop.lunch_start && shop.lunch_end && shop.lunch_end > shop.lunch_start)
+    busy.push([toMin(shop.lunch_start), toMin(shop.lunch_end)]);
+  const now = nowInShopTz();
+  const isPastDay = date < now.date;
+  const isToday = date === now.date;
+  const grid = [];
   for (let start = toMin(wh.open_time); start + durationMin <= toMin(wh.close_time); start += slotInterval(shop)) {
     const end = start + durationMin;
-    if (isToday && start <= nowMin) continue;
-    if (busy.some(([bs, be]) => overlaps(start, end, bs, be))) continue;
-    slots.push(toHHMM(start));
+    const available = !isPastDay && !(isToday && start <= now.minutes)
+      && !busy.some(([bs, be]) => overlaps(start, end, bs, be));
+    grid.push({ time: toHHMM(start), available });
   }
-  return slots;
+  return { closed: false, grid };
 }
+const freeSlots = (shop, professionalId, durationMin, date, excludeAppointmentId = null) =>
+  slotGrid(shop, professionalId, durationMin, date, excludeAppointmentId)
+    .grid.filter((g) => g.available).map((g) => g.time);
 
 // ---------- rotas ----------
 const server = http.createServer(async (req, res) => {
@@ -215,7 +250,7 @@ const server = http.createServer(async (req, res) => {
 
     // ----- API pública -----
     if (req.method === 'POST' && p === '/api/signup') {
-      const { name, email, password, slug } = await readBody(req);
+      const { name, email, password, slug, whatsapp } = await readBody(req);
       if (!name || !email || !password || password.length < 6)
         return sendJson(res, 400, { error: 'Preencha nome, e-mail e uma senha com pelo menos 6 caracteres.' });
       const finalSlug = slugify(slug || name);
@@ -224,10 +259,12 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 409, { error: `O endereço agendanahora.online/${finalSlug} já está em uso.` });
       if (db.prepare('SELECT id FROM shops WHERE email = ?').get(email.toLowerCase()))
         return sendJson(res, 409, { error: 'Já existe uma conta com esse e-mail.' });
-      const trialEnds = new Date(Date.now() + 14 * 24 * 3600 * 1000).toISOString().slice(0, 10);
+      const trialEnds = new Date(Date.now() + 14 * 24 * 3600 * 1000).toLocaleDateString('en-CA', { timeZone: TZ });
+      const shopWhatsapp = normalizeWhatsapp(whatsapp);
       const info = db.prepare(
-        'INSERT INTO shops (name, slug, email, password_hash, plan_status, trial_ends_at) VALUES (?, ?, ?, ?, ?, ?)'
-      ).run(name, finalSlug, email.toLowerCase(), hashPassword(password), 'trial', trialEnds);
+        'INSERT INTO shops (name, slug, email, password_hash, plan_status, trial_ends_at, whatsapp) VALUES (?, ?, ?, ?, ?, ?, ?)'
+      ).run(name, finalSlug, email.toLowerCase(), hashPassword(password), 'trial', trialEnds,
+            shopWhatsapp === undefined ? null : shopWhatsapp);
       seedShopDefaults(info.lastInsertRowid);
       const token = createSession(info.lastInsertRowid);
       return sendJson(res, 201, { ok: true, slug: finalSlug }, { 'Set-Cookie': sessionCookie(token) });
@@ -273,8 +310,10 @@ const server = http.createServer(async (req, res) => {
         if (!services || !professionalId || !/^\d{4}-\d{2}-\d{2}$/.test(date || ''))
           return sendJson(res, 400, { error: 'Parâmetros inválidos.' });
         const totalDuration = sumBy(services, 'duration_min');
+        const { closed, grid } = slotGrid(shop, professionalId, totalDuration, date);
         return sendJson(res, 200, {
-          slots: freeSlots(shop, professionalId, totalDuration, date),
+          closed, grid,
+          slots: grid.filter((g) => g.available).map((g) => g.time),
           slot_interval_min: slotInterval(shop),
           total_price_cents: sumBy(services, 'price_cents'),
           total_duration_min: totalDuration,
@@ -322,6 +361,11 @@ const server = http.createServer(async (req, res) => {
           address: shop.address || null,
           maps_url: mapsUrl(shop),
           notes: clientNotes || null,
+          shop_name: shop.name,
+          professional_name: professional.name,
+          client_name,
+          whatsapp_url: whatsappUrl(shop),
+          whatsapp_display: formatWhatsapp(shop.whatsapp),
         });
       }
     }
@@ -341,14 +385,14 @@ const server = http.createServer(async (req, res) => {
           slot_interval_min: slotInterval(shop),
           payment_methods: paymentMethods(shop),
           payment_methods_label: paymentMethodsLabel(shop),
-          services: db.prepare('SELECT * FROM services WHERE shop_id = ? ORDER BY id').all(shop.id),
-          professionals: db.prepare('SELECT * FROM professionals WHERE shop_id = ? ORDER BY id').all(shop.id),
+          services: db.prepare('SELECT * FROM services WHERE shop_id = ? AND deleted = 0 ORDER BY id').all(shop.id),
+          professionals: db.prepare('SELECT * FROM professionals WHERE shop_id = ? AND deleted = 0 ORDER BY id').all(shop.id),
           working_hours: db.prepare('SELECT * FROM working_hours WHERE shop_id = ? ORDER BY weekday').all(shop.id),
-          blocks: db.prepare('SELECT * FROM blocks WHERE shop_id = ? AND date >= date(\'now\') ORDER BY date, start_time').all(shop.id),
+          blocks: db.prepare('SELECT * FROM blocks WHERE shop_id = ? AND date >= ? ORDER BY date, start_time').all(shop.id, todayInShopTz()),
         });
       }
       if (req.method === 'GET' && p === '/api/painel/agenda') {
-        const from = url.searchParams.get('from') || new Date().toISOString().slice(0, 10);
+        const from = url.searchParams.get('from') || todayInShopTz();
         const to = url.searchParams.get('to') || from;
         const rows = db.prepare(
           `SELECT a.*, pr.name AS professional_name
@@ -365,46 +409,55 @@ const server = http.createServer(async (req, res) => {
         }
         return sendJson(res, 200, { appointments: rows });
       }
+      if (req.method === 'GET' && p === '/api/painel/slots') {
+        const professionalId = Number(url.searchParams.get('professional_id'));
+        const date = url.searchParams.get('date');
+        const duration = Number(url.searchParams.get('duration_min'));
+        const excludeId = Number(url.searchParams.get('exclude_id')) || null;
+        if (!professionalId || !/^\d{4}-\d{2}-\d{2}$/.test(date || '') || !duration)
+          return sendJson(res, 400, { error: 'Parâmetros inválidos.' });
+        const { closed, grid } = slotGrid(shop, professionalId, duration, date, excludeId);
+        return sendJson(res, 200, { closed, grid, slots: grid.filter((g) => g.available).map((g) => g.time) });
+      }
       const apptMatch = p.match(/^\/api\/painel\/appointments\/(\d+)$/);
       if (req.method === 'PATCH' && apptMatch) {
         const appt = db.prepare('SELECT * FROM appointments WHERE id = ? AND shop_id = ?').get(apptMatch[1], shop.id);
         if (!appt) return sendJson(res, 404, { error: 'Agendamento não encontrado.' });
-        const { status, date, start_time } = await readBody(req);
-        if (status && ['agendado', 'concluido', 'cancelado'].includes(status)) {
+        const { status, date, start_time, professional_id, notes } = await readBody(req);
+        if (status && ['agendado', 'concluido', 'cancelado', 'faltou'].includes(status)) {
           db.prepare('UPDATE appointments SET status = ? WHERE id = ?').run(status, appt.id);
         }
-        if (date && start_time) { // remarcar, com a mesma validação de horário livre
-          // duração total somada dos serviços (agendamentos antigos: end - start)
+        if (notes !== undefined) { // observação editável pelo dono, no card do cliente
+          const text = String(notes ?? '').trim();
+          if (text.length > 300)
+            return sendJson(res, 400, { error: 'Observação muito longa (máximo 300 caracteres).' });
+          db.prepare('UPDATE appointments SET notes = ? WHERE id = ?').run(text || null, appt.id);
+        }
+        if (date && start_time) { // remarcar (pode trocar o profissional), validando horário livre
           const duration = appt.total_duration_min || (toMin(appt.end_time) - toMin(appt.start_time));
-          const livre = freeSlots(shop, appt.professional_id, duration, date)
-            .filter((s) => !(date === appt.date && s === appt.start_time));
-          // o próprio horário atual conta como ocupado na lista; liberamos ele acima via filtro de exibição,
-          // mas para remarcar para outro horário ele precisa estar livre de verdade:
-          const conflito = db.prepare(
-            `SELECT id FROM appointments WHERE shop_id = ? AND professional_id = ? AND date = ?
-             AND status != 'cancelado' AND id != ? AND start_time < ? AND ? < end_time`
-          ).get(shop.id, appt.professional_id, date, appt.id,
-                toHHMM(toMin(start_time) + duration), start_time);
-          if (conflito || (!livre.includes(start_time) && !(date === appt.date && start_time === appt.start_time)))
+          const targetPro = professional_id ? Number(professional_id) : appt.professional_id;
+          const pro = db.prepare('SELECT id FROM professionals WHERE id = ? AND shop_id = ? AND deleted = 0').get(targetPro, shop.id);
+          if (!pro) return sendJson(res, 400, { error: 'Profissional inválido.' });
+          if (!freeSlots(shop, targetPro, duration, date, appt.id).includes(start_time))
             return sendJson(res, 409, { error: 'Horário de destino ocupado.' });
-          db.prepare('UPDATE appointments SET date = ?, start_time = ?, end_time = ?, status = \'agendado\' WHERE id = ?')
-            .run(date, start_time, toHHMM(toMin(start_time) + duration), appt.id);
+          db.prepare('UPDATE appointments SET date = ?, start_time = ?, end_time = ?, professional_id = ?, status = \'agendado\' WHERE id = ?')
+            .run(date, start_time, toHHMM(toMin(start_time) + duration), targetPro, appt.id);
         }
         return sendJson(res, 200, { ok: true });
       }
       if (req.method === 'POST' && p === '/api/painel/services') {
-        const { name, price_cents, duration_min, description } = await readBody(req);
-        if (!name) return sendJson(res, 400, { error: 'Informe o nome do serviço.' });
-        const info = db.prepare('INSERT INTO services (shop_id, name, price_cents, duration_min, description) VALUES (?, ?, ?, ?, ?)')
-          .run(shop.id, name, Number(price_cents) || 0, Number(duration_min) || 30,
-               description ? String(description).trim().slice(0, 160) : null);
+        const { name, price_cents, duration_min, description, active } = await readBody(req);
+        if (!name || String(name).trim().length < 2) return sendJson(res, 400, { error: 'Informe o nome do serviço.' });
+        const info = db.prepare('INSERT INTO services (shop_id, name, price_cents, duration_min, description, active) VALUES (?, ?, ?, ?, ?, ?)')
+          .run(shop.id, String(name).trim(), Number(price_cents) || 0, Number(duration_min) || 30,
+               description ? String(description).trim().slice(0, 160) : null, active === 0 || active === false ? 0 : 1);
         return sendJson(res, 201, { ok: true, id: info.lastInsertRowid });
       }
       const svcMatch = p.match(/^\/api\/painel\/services\/(\d+)$/);
       if (svcMatch && (req.method === 'PATCH' || req.method === 'DELETE')) {
         const svc = db.prepare('SELECT * FROM services WHERE id = ? AND shop_id = ?').get(svcMatch[1], shop.id);
         if (!svc) return sendJson(res, 404, { error: 'Serviço não encontrado.' });
-        if (req.method === 'DELETE') db.prepare('UPDATE services SET active = 0 WHERE id = ?').run(svc.id);
+        if (req.method === 'DELETE') db.prepare('UPDATE services SET deleted = 1, active = 0 WHERE id = ?').run(svc.id);
         else {
           const b = await readBody(req);
           db.prepare('UPDATE services SET name = ?, price_cents = ?, duration_min = ?, description = ?, active = ? WHERE id = ?')
@@ -415,17 +468,18 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 200, { ok: true });
       }
       if (req.method === 'POST' && p === '/api/painel/professionals') {
-        const { name, role } = await readBody(req);
-        if (!name) return sendJson(res, 400, { error: 'Informe o nome do profissional.' });
-        const info = db.prepare('INSERT INTO professionals (shop_id, name, role) VALUES (?, ?, ?)')
-          .run(shop.id, name, role ? String(role).trim().slice(0, 60) : null);
+        const { name, role, active } = await readBody(req);
+        if (!name || String(name).trim().length < 2) return sendJson(res, 400, { error: 'Informe o nome do profissional.' });
+        const info = db.prepare('INSERT INTO professionals (shop_id, name, role, active) VALUES (?, ?, ?, ?)')
+          .run(shop.id, String(name).trim(), role ? String(role).trim().slice(0, 60) : null,
+               active === 0 || active === false ? 0 : 1);
         return sendJson(res, 201, { ok: true, id: info.lastInsertRowid });
       }
       const proMatch = p.match(/^\/api\/painel\/professionals\/(\d+)$/);
       if (proMatch && (req.method === 'PATCH' || req.method === 'DELETE')) {
         const pro = db.prepare('SELECT * FROM professionals WHERE id = ? AND shop_id = ?').get(proMatch[1], shop.id);
         if (!pro) return sendJson(res, 404, { error: 'Profissional não encontrado.' });
-        if (req.method === 'DELETE') db.prepare('UPDATE professionals SET active = 0 WHERE id = ?').run(pro.id);
+        if (req.method === 'DELETE') db.prepare('UPDATE professionals SET deleted = 1, active = 0 WHERE id = ?').run(pro.id);
         else {
           const b = await readBody(req);
           db.prepare('UPDATE professionals SET name = ?, role = ?, active = ? WHERE id = ?')
@@ -445,11 +499,20 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 200, { ok: true });
       }
       if (req.method === 'PUT' && p === '/api/painel/settings') {
-        // configurações da loja: intervalo da grade e/ou formas de pagamento
-        // aceitas (dinheiro, cartão, Pix — pelo menos uma obrigatória)
+        // Configurações da loja: intervalo da grade, formas de pagamento,
+        // paleta de cores de fundo e funcionamento (nome, abre/fecha,
+        // dias fechados e pausa de almoço) — cada campo é opcional.
         const b = await readBody(req);
+        const known = ['slot_interval_min', 'payment_methods', 'theme', 'name',
+          'open_time', 'close_time', 'closed_weekdays', 'lunch_start', 'lunch_end'];
+        if (!known.some((k) => k in b))
+          return sendJson(res, 400, { error: 'Nada para salvar.' });
         let interval = slotInterval(shop);
         let methods = paymentMethods(shop);
+        let theme = shopTheme(shop);
+        let name = shop.name;
+        let lunchStart = shop.lunch_start || null;
+        let lunchEnd = shop.lunch_end || null;
         if ('slot_interval_min' in b) {
           if (!SLOT_INTERVALS.includes(Number(b.slot_interval_min)))
             return sendJson(res, 400, { error: `Intervalo inválido. Escolha um de: ${SLOT_INTERVALS.join(', ')} minutos.` });
@@ -461,14 +524,46 @@ const server = http.createServer(async (req, res) => {
             return sendJson(res, 400, { error: 'Escolha pelo menos uma forma de pagamento: dinheiro, cartão ou Pix.' });
           methods = normalized;
         }
-        if (!('slot_interval_min' in b) && !('payment_methods' in b))
-          return sendJson(res, 400, { error: 'Nada para salvar.' });
-        db.prepare('UPDATE shops SET slot_interval_min = ?, payment_methods = ? WHERE id = ?')
-          .run(interval, methods.join(','), shop.id);
+        if ('theme' in b) {
+          if (!THEMES.includes(b.theme))
+            return sendJson(res, 400, { error: 'Paleta de cores inválida.' });
+          theme = b.theme;
+        }
+        if ('name' in b) {
+          name = String(b.name || '').trim();
+          if (name.length < 2)
+            return sendJson(res, 400, { error: 'Informe o nome da barbearia.' });
+        }
+        const timeOk = (t) => /^\d{2}:\d{2}$/.test(t || '');
+        if ('lunch_start' in b || 'lunch_end' in b) {
+          lunchStart = b.lunch_start || null;
+          lunchEnd = b.lunch_end || null;
+          if ((lunchStart && !timeOk(lunchStart)) || (lunchEnd && !timeOk(lunchEnd))
+              || (!!lunchStart !== !!lunchEnd) || (lunchStart && lunchEnd <= lunchStart))
+            return sendJson(res, 400, { error: 'Pausa de almoço inválida: informe começo e fim, com o fim depois do começo.' });
+        }
+        db.prepare('UPDATE shops SET slot_interval_min = ?, payment_methods = ?, theme = ?, name = ?, lunch_start = ?, lunch_end = ? WHERE id = ?')
+          .run(interval, methods.join(','), theme, name, lunchStart, lunchEnd, shop.id);
+        // funcionamento: abre/fecha valem para os dias abertos; dias fechados são os chips marcados
+        if ('open_time' in b || 'close_time' in b || 'closed_weekdays' in b) {
+          const closedDays = Array.isArray(b.closed_weekdays)
+            ? b.closed_weekdays.map(Number).filter((d) => d >= 0 && d <= 6) : null;
+          const rows = db.prepare('SELECT * FROM working_hours WHERE shop_id = ?').all(shop.id);
+          const upd = db.prepare('UPDATE working_hours SET open_time = ?, close_time = ?, closed = ? WHERE shop_id = ? AND weekday = ?');
+          for (const h of rows) {
+            const open = timeOk(b.open_time) ? b.open_time : h.open_time;
+            const close = timeOk(b.close_time) ? b.close_time : h.close_time;
+            if (close <= open)
+              return sendJson(res, 400, { error: 'O horário de fechar precisa ser depois do de abrir.' });
+            upd.run(open, close, closedDays ? (closedDays.includes(h.weekday) ? 1 : 0) : h.closed, shop.id, h.weekday);
+          }
+        }
         const updated = db.prepare('SELECT * FROM shops WHERE id = ?').get(shop.id);
         return sendJson(res, 200, {
-          ok: true, slot_interval_min: interval,
+          ok: true, slot_interval_min: interval, theme, name,
+          lunch_start: lunchStart, lunch_end: lunchEnd,
           payment_methods: methods, payment_methods_label: paymentMethodsLabel(updated),
+          working_hours: db.prepare('SELECT * FROM working_hours WHERE shop_id = ? ORDER BY weekday').all(shop.id),
         });
       }
       if (req.method === 'PUT' && p === '/api/painel/profile') {

@@ -1,18 +1,24 @@
 <!DOCTYPE html>
-<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Entrar — AgendaNaHora</title><link rel="stylesheet" href="/style.css"></head>
+<html lang="pt-BR" data-theme="marinho"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Entrar — AgendaNaHora</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;500;600;700;800&family=Bebas+Neue&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/style.css"></head>
 <body>
 <header class="top"><div class="wrap"><a class="logo" href="/">Agenda<span>NaHora</span></a></div></header>
 <div class="barber-stripe"></div>
 <div class="wrap"><div class="auth-card">
-  <h1>Entrar</h1>
-  <div class="error" id="error"></div>
+  <h1>Bem-vindo de volta</h1>
+  <p class="muted">Entre para ver a agenda da sua barbearia.</p>
+  <div class="error" id="error" role="alert"></div>
   <form id="form">
-    <div class="field"><label>E-mail</label><input id="email" type="email" required></div>
-    <div class="field"><label>Senha</label><input id="password" type="password" required></div>
-    <button class="btn" style="width:100%">Entrar no painel</button>
+    <div class="field"><label for="email">E-mail</label>
+      <input id="email" type="email" required autocomplete="email" placeholder="voce@email.com"></div>
+    <div class="field"><label for="password">Senha</label>
+      <input id="password" type="password" required autocomplete="current-password"></div>
+    <button class="btn" style="width:100%">Entrar no painel →</button>
   </form>
-  <p class="muted">Ainda não tem conta? <a href="/criar-conta">Criar grátis</a></p>
+  <p class="muted">Ainda não tem conta? <a href="/criar-conta">Criar conta grátis</a></p>
 </div></div>
 <script src="/app.js"></script>
 <script>

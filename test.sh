@@ -47,9 +47,17 @@ CODE=$(curl -s -o "$TMP/dup.json" -w '%{http_code}' -X POST "$BASE/api/shop/barb
 [ "$CODE" = "409" ] || fail "duplicado retornou $CODE (esperado 409)"
 grep -q "ocupado" "$TMP/dup.json" || fail "mensagem de horário ocupado"
 
-echo "7) 10:00 sumiu dos horários livres"
+echo "7) 10:00 sumiu dos horários livres, mas continua na grade como riscado (available:false)"
 curl -sf "$BASE/api/shop/barbearia-do-ze/slots?service_id=$SERVICE_ID&professional_id=$PRO_ID&date=$DATE" \
-  | grep -q '"10:00"' && fail "10:00 ainda aparece livre"
+  > "$TMP/slots7.json" || fail "slots depois de agendar"
+node -e "
+const d = JSON.parse(require('fs').readFileSync('$TMP/slots7.json', 'utf8'));
+if (d.slots.includes('10:00')) { console.error('10:00 ainda livre'); process.exit(1); }
+const g = d.grid.find((x) => x.time === '10:00');
+if (!g || g.available !== false) { console.error('10:00 deveria estar riscado na grade:', JSON.stringify(g)); process.exit(1); }
+const livre = d.grid.find((x) => x.time === '10:30');
+if (!livre || livre.available !== true) { console.error('10:30 deveria estar livre:', JSON.stringify(livre)); process.exit(1); }
+" || fail "grade com horário riscado"
 
 echo "8) Painel do dono enxerga o agendamento"
 curl -sf -b "$TMP/cookies.txt" "$BASE/api/painel/agenda?from=$DATE&to=$DATE" \
@@ -85,12 +93,19 @@ CODE=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/api/shop/barbearia-
   -d "{\"service_ids\":[$SERVICE_ID,$SERVICE2_ID],\"professional_id\":$PRO_ID,\"date\":\"$DATE\",\"start_time\":\"13:30\",\"client_name\":\"Cliente Sobreposto 2\",\"client_whatsapp\":\"(62) 96666-0001\"}")
 [ "$CODE" = "409" ] || fail "duplo sobreposto retornou $CODE (esperado 409)"
 
-echo "13) Slots de 2 serviços: 14:00 e 14:30 ocupados, 15:00 livre"
-SLOTS=$(curl -sf "$BASE/api/shop/barbearia-do-ze/slots?service_ids=$SERVICE_ID,$SERVICE2_ID&professional_id=$PRO_ID&date=$DATE") || fail "slots multi"
-echo "$SLOTS" | grep -q '"14:00"' && fail "14:00 ainda livre nos slots multi"
-echo "$SLOTS" | grep -q '"14:30"' && fail "14:30 ainda livre nos slots multi"
-echo "$SLOTS" | grep -q '"15:00"' || fail "15:00 deveria estar livre: $SLOTS"
-echo "$SLOTS" | grep -q '"total_price_cents":7000' || fail "slots multi sem total: $SLOTS"
+echo "13) Slots de 2 serviços: 14:00 e 14:30 riscados na grade, 15:00 livre"
+curl -sf "$BASE/api/shop/barbearia-do-ze/slots?service_ids=$SERVICE_ID,$SERVICE2_ID&professional_id=$PRO_ID&date=$DATE" \
+  > "$TMP/slots13.json" || fail "slots multi"
+node -e "
+const d = JSON.parse(require('fs').readFileSync('$TMP/slots13.json', 'utf8'));
+for (const t of ['14:00', '14:30']) {
+  if (d.slots.includes(t)) { console.error(t + ' ainda livre'); process.exit(1); }
+  const g = d.grid.find((x) => x.time === t);
+  if (!g || g.available !== false) { console.error(t + ' deveria estar riscado'); process.exit(1); }
+}
+if (!d.slots.includes('15:00')) { console.error('15:00 deveria estar livre'); process.exit(1); }
+if (d.total_price_cents !== 7000) { console.error('slots multi sem total'); process.exit(1); }
+" || fail "slots multi com grade"
 
 echo "14) Painel mostra os dois serviços e o valor total do agendamento duplo"
 curl -sf -b "$TMP/cookies.txt" "$BASE/api/painel/agenda?from=$DATE&to=$DATE" > "$TMP/agenda.json" || fail "agenda multi"
@@ -157,6 +172,7 @@ PROFILE=$(curl -sf -b "$TMP/cookies.txt" -X PUT "$BASE/api/painel/profile" -H 'C
 echo "$PROFILE" | grep -q '"instagram":"barbearia.do.ze"' || fail "instagram normalizado: $PROFILE"
 echo "$PROFILE" | grep -q '"instagram_url":"https://instagram.com/barbearia.do.ze"' || fail "link do instagram: $PROFILE"
 echo "$PROFILE" | grep -q '"whatsapp":"5562999991234"' || fail "whatsapp normalizado: $PROFILE"
+echo "$PROFILE" | grep -q '"whatsapp_display":"(62) 99999-1234"' || fail "whatsapp com máscara: $PROFILE"
 echo "$PROFILE" | grep -q '"whatsapp_url":"https://wa.me/5562999991234"' || fail "link do whatsapp: $PROFILE"
 echo "$PROFILE" | grep -q '"maps_url":"https://www.google.com/maps/dir/?api=1&destination=Av.%20T-63%2C%20n%C2%BA%201000%2C%20Setor%20Bueno%2C%20Goi%C3%A2nia"' \
   || fail "link de rota do Google Maps: $PROFILE"
@@ -279,10 +295,12 @@ if (s.payment_methods_label !== 'dinheiro') {
   console.error('rótulo público errado:', s.payment_methods_label); process.exit(1); }
 " || fail "página pública só dinheiro"
 curl -sf "$BASE/barbearia-do-ze" > "$TMP/agendar-pay.html" || fail "HTML página pública (pagamento)"
-grep -q 'id="bookingSummary"' "$TMP/agendar-pay.html" || fail "resumo final na página pública"
-grep -q 'Formas de pagamento:' "$TMP/agendar-pay.html" || fail "texto das formas de pagamento na página"
-grep -q 'Tempo total:' "$TMP/agendar-pay.html" || fail "tempo total no resumo final"
-grep -q 'Valor total:' "$TMP/agendar-pay.html" || fail "valor total no resumo final"
+grep -q 'Formas de pagamento' "$TMP/agendar-pay.html" || fail "formas de pagamento no resumo"
+grep -q 'Tempo total' "$TMP/agendar-pay.html" || fail "tempo total no resumo"
+grep -q 'Total no local' "$TMP/agendar-pay.html" || fail "total no local no resumo"
+# formas de pagamento aparecem UMA vez só no resumo (sem repetir embaixo do botão)
+[ "$(grep -o 'paymentLabel(shop.payment_methods)' "$TMP/agendar-pay.html" | wc -l)" = "1" ] \
+  || fail "formas de pagamento repetidas no resumo"
 # painel do dono tem as caixinhas dinheiro/cartão/Pix
 curl -sf "$BASE/painel" > "$TMP/painel-pay.html" || fail "HTML painel (pagamento)"
 grep -q 'id="payDinheiro"' "$TMP/painel-pay.html" || fail "caixinha dinheiro no painel"
@@ -393,7 +411,7 @@ curl -sf "$BASE/painel" > "$TMP/painel-logos.html" || fail "HTML painel (logos)"
 for ICON in icon-instagram icon-whatsapp icon-google-maps; do
   grep -q "href=\"#$ICON\"" "$TMP/painel-logos.html" || fail "uso do $ICON no painel"
 done
-grep -q 'maps-preview-link' "$TMP/painel-logos.html" || fail "link de teste da rota com ícone no painel"
+grep -q 'id="mapsPreview"' "$TMP/painel-logos.html" || fail "link de teste da rota com ícone no painel"
 grep -q '📍 Testar rota' "$TMP/painel-logos.html" && fail "emoji de pino ainda na prévia da rota"
 # nada de TikTok (não foi pedido) nem imagem/CDN externa para as logos
 grep -qi 'tiktok' "$TMP/agendar-logos.html" && fail "TikTok não deveria existir na página do cliente"
@@ -404,13 +422,16 @@ curl -sf "$BASE/painel" > "$TMP/painel-edicao.html" || fail "HTML painel (ediç�
 grep -q 'prompt(' "$TMP/painel-edicao.html" && fail "painel ainda usa prompt() (abre no topo da tela)"
 grep -q 'alert(' "$TMP/painel-edicao.html" && fail "painel ainda usa alert() (abre longe do clique)"
 # remarcar: formulário inline na linha abaixo do agendamento clicado, já preenchido
-grep -q 'inline-edit-row' "$TMP/painel-edicao.html" || fail "linha de edição inline do remarcar"
+grep -q 'data-reschedule-slot' "$TMP/painel-edicao.html" || fail "remarcar dentro do card do cliente"
+grep -q 'reschedule-box' "$TMP/painel-edicao.html" || fail "caixa de remarcar inline"
 grep -q 'rescheduleForm-' "$TMP/painel-edicao.html" || fail "formulário inline de remarcar"
-grep -q 'Salvar novo horário' "$TMP/painel-edicao.html" || fail "botão salvar do remarcar inline"
+grep -q 'Confirmar para' "$TMP/painel-edicao.html" || fail "botão dinâmico do remarcar inline"
+grep -q 'Remarcar para:' "$TMP/painel-edicao.html" || fail "título do remarcar inline"
 # editar serviço/profissional: formulário inline dentro do próprio card
 grep -q 'serviceEditForm-' "$TMP/painel-edicao.html" || fail "formulário inline de editar serviço"
 grep -q 'professionalEditForm-' "$TMP/painel-edicao.html" || fail "formulário inline de editar profissional"
-grep -q 'Editar nome/função' "$TMP/painel-edicao.html" || fail "botão editar profissional"
+grep -q 'Salvar profissional' "$TMP/painel-edicao.html" || fail "formulário de profissional igual ao espaço"
+grep -q 'Aparecer na página de agendamento' "$TMP/painel-edicao.html" || fail "checkbox aparecer na página"
 # foco/scroll até o formulário e confirmação visível onde o dono está
 grep -q 'scrollIntoView' "$TMP/painel-edicao.html" || fail "rolar até o formulário de edição"
 grep -q 'id="toast"' "$TMP/painel-edicao.html" || fail "toast de confirmação no painel"
@@ -431,6 +452,187 @@ const r = JSON.parse(require('fs').readFileSync('$TMP/agenda31.json', 'utf8'));
 const a = r.appointments.find((x) => x.client_name === 'Cliente Remarcar');
 if (!a || a.start_time !== '16:30') { console.error('remarcar não pegou:', a); process.exit(1); }
 " || fail "agendamento remarcado para 16:30 na agenda"
+
+echo "32) Paleta de cores de fundo: padrão marinho, dono troca, inválida é recusada, página pública reflete"
+curl -sf "$BASE/api/shop/barbearia-do-ze" | grep -q '"theme":"marinho"' || fail "tema padrão deveria ser marinho"
+curl -sf -b "$TMP/cookies.txt" -X PUT "$BASE/api/painel/settings" -H 'Content-Type: application/json' \
+  -d '{"theme":"creme"}' | grep -q '"theme":"creme"' || fail "salvar paleta creme"
+curl -sf "$BASE/api/shop/barbearia-do-ze" | grep -q '"theme":"creme"' || fail "página pública com paleta creme"
+CODE=$(curl -s -o /dev/null -w '%{http_code}' -b "$TMP/cookies.txt" -X PUT "$BASE/api/painel/settings" \
+  -H 'Content-Type: application/json' -d '{"theme":"roxo-neon"}')
+[ "$CODE" = "400" ] || fail "paleta inválida retornou $CODE (esperado 400)"
+curl -sf "$BASE/api/shop/barbearia-do-ze" | grep -q '"theme":"creme"' || fail "paleta deveria continuar creme após recusa"
+curl -sf "$BASE/painel" > "$TMP/painel-paleta.html" || fail "HTML painel (paleta)"
+grep -q 'id="paletteGrid"' "$TMP/painel-paleta.html" || fail "grade de paletas no painel"
+grep -q 'Cor de fundo da sua página' "$TMP/painel-paleta.html" || fail "título da paleta no painel"
+grep -q 'Marinho escuro' "$TMP/painel-paleta.html" || fail "opção marinho (fundo atual) na paleta"
+grep -q 'Creme terracota' "$TMP/painel-paleta.html" || fail "opção creme na paleta"
+grep -q 'id="previewWrap"' "$TMP/painel-paleta.html" || fail "prévia ao vivo no painel"
+curl -sf "$BASE/barbearia-do-ze" | grep -q 'applyTheme(shop.theme)' || fail "página pública aplica a paleta"
+curl -sf "$BASE/style.css" > "$TMP/style-temas.css" || fail "CSS dos temas"
+for TEMA in marinho creme grafite verde vinho ceu; do
+  grep -q "data-theme=\"$TEMA\"" "$TMP/style-temas.css" || fail "variáveis da paleta $TEMA no CSS"
+done
+grep -q 'Bebas Neue' "$TMP/style-temas.css" || fail "fonte Bebas Neue no CSS"
+# volta ao fundo escuro padrão
+curl -sf -b "$TMP/cookies.txt" -X PUT "$BASE/api/painel/settings" -H 'Content-Type: application/json' \
+  -d '{"theme":"marinho"}' > /dev/null || fail "voltar paleta marinho"
+
+echo "33) Pausa de almoço: horários do almoço riscados e agendar no almoço é recusado"
+curl -sf -b "$TMP/cookies.txt" -X PUT "$BASE/api/painel/settings" -H 'Content-Type: application/json' \
+  -d '{"lunch_start":"12:00","lunch_end":"13:00"}' | grep -q '"lunch_start":"12:00"' || fail "salvar almoço"
+curl -sf "$BASE/api/shop/barbearia-do-ze" | grep -q '"lunch_end":"13:00"' || fail "almoço na página pública"
+# DATE3 = quarta-feira depois do DATE2, dia limpo para o teste do almoço
+DATE3=$(node -e "const d=new Date('$DATE2'+'T12:00:00'); d.setDate(d.getDate()+1); console.log(d.toISOString().slice(0,10))")
+curl -sf "$BASE/api/shop/barbearia-do-ze/slots?service_id=$SERVICE_ID&professional_id=$PRO_ID&date=$DATE3" \
+  > "$TMP/slots-almoco.json" || fail "slots com almoço"
+node -e "
+const d = JSON.parse(require('fs').readFileSync('$TMP/slots-almoco.json', 'utf8'));
+const g = (t) => d.grid.find((x) => x.time === t);
+if (!g('11:30') || g('11:30').available !== true) { console.error('11:30 (termina 12:00) deveria estar livre'); process.exit(1); }
+for (const t of ['12:00', '12:30']) {
+  if (!g(t) || g(t).available !== false) { console.error(t + ' deveria estar riscado (almoço)'); process.exit(1); }
+  if (d.slots.includes(t)) { console.error(t + ' não deveria estar livre'); process.exit(1); }
+}
+if (!g('13:00') || g('13:00').available !== true) { console.error('13:00 deveria estar livre'); process.exit(1); }
+" || fail "grade com pausa de almoço"
+CODE=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/api/shop/barbearia-do-ze/book" \
+  -H 'Content-Type: application/json' \
+  -d "{\"service_id\":$SERVICE_ID,\"professional_id\":$PRO_ID,\"date\":\"$DATE3\",\"start_time\":\"12:00\",\"client_name\":\"Cliente Almoço\",\"client_whatsapp\":\"(62) 90000-0000\"}")
+[ "$CODE" = "409" ] || fail "agendar no almoço retornou $CODE (esperado 409)"
+# almoço inválido (fim antes do começo) é recusado; desligar o almoço libera 12:00
+CODE=$(curl -s -o /dev/null -w '%{http_code}' -b "$TMP/cookies.txt" -X PUT "$BASE/api/painel/settings" \
+  -H 'Content-Type: application/json' -d '{"lunch_start":"13:00","lunch_end":"12:00"}')
+[ "$CODE" = "400" ] || fail "almoço inválido retornou $CODE (esperado 400)"
+curl -sf -b "$TMP/cookies.txt" -X PUT "$BASE/api/painel/settings" -H 'Content-Type: application/json' \
+  -d '{"lunch_start":null,"lunch_end":null}' > /dev/null || fail "desligar almoço"
+curl -sf "$BASE/api/shop/barbearia-do-ze/slots?service_id=$SERVICE_ID&professional_id=$PRO_ID&date=$DATE3" \
+  | grep -q '"12:00"' || fail "12:00 deveria voltar após desligar o almoço"
+
+echo "34) Faltou e Reativar: status muda, horário libera e volta; observação editável pelo dono"
+BOOK34=$(curl -sf -X POST "$BASE/api/shop/barbearia-do-ze/book" -H 'Content-Type: application/json' \
+  -d "{\"service_id\":$SERVICE_ID,\"professional_id\":$PRO_ID,\"date\":\"$DATE3\",\"start_time\":\"10:00\",\"client_name\":\"Cliente Faltou\",\"client_whatsapp\":\"(62) 91111-1111\"}") \
+  || fail "agendar para faltou"
+APPT34_ID=$(echo "$BOOK34" | node -e "let d='';process.stdin.on('data',c=>d+=c).on('end',()=>console.log(JSON.parse(d).id))")
+echo "$BOOK34" | grep -q '"professional_name"' || fail "confirmação com nome do profissional: $BOOK34"
+echo "$BOOK34" | grep -q '"shop_name":"Barbearia do Zé"' || fail "confirmação com nome da loja: $BOOK34"
+curl -sf -b "$TMP/cookies.txt" -X PATCH "$BASE/api/painel/appointments/$APPT34_ID" \
+  -H 'Content-Type: application/json' -d '{"status":"faltou"}' | grep -q '"ok":true' || fail "marcar faltou"
+curl -sf -b "$TMP/cookies.txt" "$BASE/api/painel/agenda?from=$DATE3&to=$DATE3" > "$TMP/agenda34.json" || fail "agenda faltou"
+node -e "
+const a = JSON.parse(require('fs').readFileSync('$TMP/agenda34.json', 'utf8')).appointments
+  .find((x) => x.client_name === 'Cliente Faltou');
+if (!a || a.status !== 'faltou') { console.error('status deveria ser faltou:', a && a.status); process.exit(1); }
+" || fail "status faltou na agenda"
+# faltou libera o horário para outro cliente
+curl -sf "$BASE/api/shop/barbearia-do-ze/slots?service_id=$SERVICE_ID&professional_id=$PRO_ID&date=$DATE3" \
+  > "$TMP/slots34.json" || fail "slots após faltou"
+node -e "
+const d = JSON.parse(require('fs').readFileSync('$TMP/slots34.json', 'utf8'));
+if (!d.slots.includes('10:00')) { console.error('10:00 deveria liberar após faltou'); process.exit(1); }
+" || fail "horário liberado após faltou"
+# reativar + editar observação pelo dono
+curl -sf -b "$TMP/cookies.txt" -X PATCH "$BASE/api/painel/appointments/$APPT34_ID" \
+  -H 'Content-Type: application/json' -d '{"status":"agendado","notes":"Ligar antes para confirmar"}' \
+  | grep -q '"ok":true' || fail "reativar com observação"
+curl -sf -b "$TMP/cookies.txt" "$BASE/api/painel/agenda?from=$DATE3&to=$DATE3" > "$TMP/agenda34b.json" || fail "agenda reativado"
+node -e "
+const a = JSON.parse(require('fs').readFileSync('$TMP/agenda34b.json', 'utf8')).appointments
+  .find((x) => x.client_name === 'Cliente Faltou');
+if (!a || a.status !== 'agendado') { console.error('deveria ter reativado:', a && a.status); process.exit(1); }
+if (a.notes !== 'Ligar antes para confirmar') { console.error('observação do dono:', a.notes); process.exit(1); }
+" || fail "reativar + observação do dono"
+# painel tem os cards e ações do espaço
+curl -sf "$BASE/painel" > "$TMP/painel-agenda.html" || fail "HTML painel (agenda)"
+for TRECHO in 'Painel do dono' 'Horários do dia' 'Valor previsto' 'Cancelados' 'Ir para' \
+    'Sem observação — adicionar' 'Faltou' 'Reativar' 'Confirmar cancelamento' 'appt-card'; do
+  grep -q "$TRECHO" "$TMP/painel-agenda.html" || fail "painel sem: $TRECHO"
+done
+grep -q '<table' "$TMP/painel-agenda.html" && fail "agenda ainda é tabela (deveria ser cards)"
+
+echo "35) Excluir serviço/profissional some do painel e da página; desligado só some da página"
+SVC35=$(curl -sf -b "$TMP/cookies.txt" -X POST "$BASE/api/painel/services" -H 'Content-Type: application/json' \
+  -d '{"name":"Temporário","price_cents":1000,"duration_min":10}') || fail "criar serviço temporário"
+SVC35_ID=$(echo "$SVC35" | node -e "let d='';process.stdin.on('data',c=>d+=c).on('end',()=>console.log(JSON.parse(d).id))")
+curl -sf -b "$TMP/cookies.txt" -X DELETE "$BASE/api/painel/services/$SVC35_ID" > /dev/null || fail "excluir serviço"
+curl -sf -b "$TMP/cookies.txt" "$BASE/api/painel/me" | grep -q 'Temporário' \
+  && fail "serviço excluído ainda aparece no painel"
+curl -sf "$BASE/api/shop/barbearia-do-ze" | grep -q 'Temporário' \
+  && fail "serviço excluído ainda aparece na página pública"
+# desligado (active=0): fica no painel, some da página
+curl -sf -b "$TMP/cookies.txt" -X POST "$BASE/api/painel/services" -H 'Content-Type: application/json' \
+  -d '{"name":"Desligado Teste","price_cents":1000,"duration_min":10,"active":0}' > /dev/null || fail "criar serviço desligado"
+curl -sf -b "$TMP/cookies.txt" "$BASE/api/painel/me" | grep -q 'Desligado Teste' \
+  || fail "serviço desligado deveria ficar no painel"
+curl -sf "$BASE/api/shop/barbearia-do-ze" | grep -q 'Desligado Teste' \
+  && fail "serviço desligado não deveria aparecer na página pública"
+PRO35=$(curl -sf -b "$TMP/cookies.txt" -X POST "$BASE/api/painel/professionals" -H 'Content-Type: application/json' \
+  -d '{"name":"Temporário Pro","role":"Barbeiro"}') || fail "criar profissional temporário"
+PRO35_ID=$(echo "$PRO35" | node -e "let d='';process.stdin.on('data',c=>d+=c).on('end',()=>console.log(JSON.parse(d).id))")
+curl -sf -b "$TMP/cookies.txt" -X DELETE "$BASE/api/painel/professionals/$PRO35_ID" > /dev/null || fail "excluir profissional"
+curl -sf -b "$TMP/cookies.txt" "$BASE/api/painel/me" | grep -q 'Temporário Pro' \
+  && fail "profissional excluído ainda aparece no painel"
+curl -sf "$BASE/painel" > "$TMP/painel-servicos.html" || fail "HTML painel (serviços/equipe)"
+for TRECHO in '+ Novo serviço' '+ Novo profissional' 'Salvar serviço' 'Confirmar exclusão' 'desligado'; do
+  grep -q "$TRECHO" "$TMP/painel-servicos.html" || fail "painel sem: $TRECHO"
+done
+
+echo "36) Fuso America/Sao_Paulo: horário de hoje que já passou (no fuso da loja) não marca"
+# barbearia nova aberta o dia todo para o teste não depender do relógio
+curl -sf -c "$TMP/cookies2.txt" -X POST "$BASE/api/signup" -H 'Content-Type: application/json' \
+  -d '{"name":"Barbearia Fuso","slug":"barbearia-fuso","email":"fuso@exemplo.com","password":"senha-teste-123"}' \
+  > /dev/null || fail "signup barbearia fuso"
+curl -sf -b "$TMP/cookies2.txt" -X PUT "$BASE/api/painel/settings" -H 'Content-Type: application/json' \
+  -d '{"slot_interval_min":60,"open_time":"00:00","close_time":"23:00","closed_weekdays":[]}' \
+  > /dev/null || fail "abrir barbearia fuso o dia todo"
+SHOP36=$(curl -sf "$BASE/api/shop/barbearia-fuso") || fail "shop fuso"
+SVC36_ID=$(echo "$SHOP36" | node -e "let d='';process.stdin.on('data',c=>d+=c).on('end',()=>console.log(JSON.parse(d).services[0].id))")
+PRO36_ID=$(echo "$SHOP36" | node -e "let d='';process.stdin.on('data',c=>d+=c).on('end',()=>console.log(JSON.parse(d).professionals[0].id))")
+TODAY_SP=$(node -e "console.log(new Date().toLocaleDateString('en-CA',{timeZone:'America/Sao_Paulo'}))")
+curl -sf "$BASE/api/shop/barbearia-fuso/slots?service_id=$SVC36_ID&professional_id=$PRO36_ID&date=$TODAY_SP" \
+  > "$TMP/slots-fuso.json" || fail "slots de hoje (fuso)"
+node -e "
+const d = JSON.parse(require('fs').readFileSync('$TMP/slots-fuso.json', 'utf8'));
+const parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+  .formatToParts(new Date());
+const v = Object.fromEntries(parts.map((x) => [x.type, x.value]));
+const nowMin = Number(v.hour) * 60 + Number(v.minute);
+for (const g of d.grid) {
+  const [h, m] = g.time.split(':').map(Number);
+  const start = h * 60 + m;
+  if (start <= nowMin && g.available) {
+    console.error(g.time + ' já passou em America/Sao_Paulo (' + v.hour + ':' + v.minute + ') mas aparece livre');
+    process.exit(1);
+  }
+  if (start > nowMin + 60 && !g.available) {
+    console.error(g.time + ' é futuro em America/Sao_Paulo mas aparece riscado');
+    process.exit(1);
+  }
+}
+" || fail "grade de hoje no fuso da loja"
+# agendar hoje num horário que já passou no fuso da loja é recusado (se já passou da 1h)
+PAST_HOUR=$(node -e "
+const parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', hour: '2-digit', hourCycle: 'h23' }).formatToParts(new Date());
+const h = Number(parts.find((x) => x.type === 'hour').value);
+console.log(h >= 1 ? String(h - 1).padStart(2, '0') + ':00' : '');
+")
+if [ -n "$PAST_HOUR" ]; then
+  CODE=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/api/shop/barbearia-fuso/book" \
+    -H 'Content-Type: application/json' \
+    -d "{\"service_id\":$SVC36_ID,\"professional_id\":$PRO36_ID,\"date\":\"$TODAY_SP\",\"start_time\":\"$PAST_HOUR\",\"client_name\":\"Cliente Passado\",\"client_whatsapp\":\"(62) 90000-0001\"}")
+  [ "$CODE" = "409" ] || fail "agendar hoje às $PAST_HOUR (já passou no fuso da loja) retornou $CODE (esperado 409)"
+fi
+
+echo "37) Confirmação e página do cliente iguais ao espaço (textos e estrutura)"
+curl -sf "$BASE/barbearia-do-ze" > "$TMP/agendar-final.html" || fail "HTML página pública (final)"
+for TRECHO in 'Horário marcado!' 'Marcar outro horário' 'Chegue uns 5 minutos antes' \
+    'Horário riscado já está ocupado' 'Abrindo a barbearia' 'Seus dados' 'Observação (opcional)'; do
+  grep -q "$TRECHO" "$TMP/agendar-final.html" || fail "página do cliente sem: $TRECHO"
+done
+grep -q 'id="doneMapsLink"' "$TMP/agendar-final.html" || fail "rota na confirmação"
+grep -q 'fonts.googleapis.com' "$TMP/agendar-final.html" || fail "fontes Archivo/Bebas na página"
+curl -sf "$BASE/" | grep -q 'Seu cliente agenda sozinho' || fail "hero da landing"
+curl -sf "$BASE/" | grep -q 'Como funciona' || fail "como funciona na landing"
 
 echo ""
 echo "✅ Todos os testes passaram."

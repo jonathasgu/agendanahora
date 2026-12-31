@@ -162,6 +162,47 @@ no SQLite — suficiente para os primeiros clientes.
 5. Link "agendar" para bio do Instagram (a logo/apresentação já está no painel).
 6. Quando passar de ~100 barbearias: migrar SQLite → PostgreSQL e separar o front.
 
-## Visual
+## Visual e paleta de cores de fundo
 
-Tema escuro azul-marinho igual ao espaço de teste: faixa listrada de barbearia, cards de serviço com descrição curta e preço âmbar, profissionais com função, grade de dias (fechado marcado) e horários, coluna "Seus dados" com resumo e total no local. O dono edita a descrição de cada serviço e a função de cada profissional no painel (abas Serviços e Equipe). Toda edição do painel abre no lugar — remarcar na linha logo abaixo do agendamento, serviço/profissional dentro do próprio card, já preenchida e com foco no primeiro campo — sem janela do navegador no topo da tela; confirmações de salvamento aparecem num aviso fixo embaixo, visível de qualquer ponto da página.
+Visual igual ao espaço de teste "Agendamento Barbearia": fontes Archivo (texto) e
+Bebas Neue (títulos, nome da loja, preços e horários grandes), botões em pílula,
+cards arredondados e faixa diagonal de barbearia no topo dos blocos principais.
+
+**O fundo padrão continua o escuro azul-marinho atual** — e o dono escolhe a
+**paleta de cores de fundo** da página dele na aba **Apresentação** do painel:
+Marinho escuro (padrão), Creme terracota (igual ao espaço), Grafite, Verde
+escuro, Vinho ou Céu claro. Clicou, já vale na página pública e na tela de
+confirmação, com prévia ao vivo no painel. A escolha fica salva no banco
+(coluna `shops.theme`) e todo o resto do visual se adapta via variáveis CSS,
+mantendo o contraste em qualquer paleta.
+
+Página do cliente: cabeçalho em bloco escuro com faixa (logo ou tesoura, nome
+grande, descrição, chips de endereço clicável e horário com almoço, botões de
+rota/Instagram/WhatsApp com as logos SVG), passos 1–4 numerados (serviços em
+cards multi-seleção com barra de total, profissionais em pílulas com inicial,
+grade de 14 dias + horários com ocupados/bloqueados/passados **riscados** e
+legenda, "Seus dados" com resumo completo e formas de pagamento uma vez só) e
+tela de confirmação com caixa-resumo, valor, formas de pagamento, botão de rota
+com o endereço e link de WhatsApp para remarcar.
+
+Painel do dono: título "Painel do dono" e sub-abas em pílula (Agenda, Serviços,
+Equipe, Horários, Apresentação). Agenda com Dia/Semana, setas ‹ Hoje ›, "Ir
+para", três cartões de resumo e cards de cliente (horário grande, status
+Confirmado/Concluído/Cancelado/Faltou, chips de serviço + total, WhatsApp
+clicável, observação editável no card, ações Concluir/Remarcar/Faltou/Cancelar
+em dois tempos/Reativar; remarcar abre dentro do card com dia, profissional e
+grade de horários livres/riscados). Serviços/Equipe com botão "+ Novo" no topo,
+cards com preço grande/inicial, Editar/Excluir em pílula (excluir em dois
+tempos e sem apagar o histórico) e formulário inline com o checkbox "Aparecer
+na página de agendamento". Horários com nome, abre/fecha, intervalo da grade
+com prévia, dias fechados em chips, pausa de almoço e bloqueios. Apresentação
+com logo (enviar/trocar/remover), campos que salvam automaticamente ao digitar,
+paleta de fundo, formas de pagamento em chips salvando na hora e prévia do topo
+da página atualizando ao vivo.
+
+Toda edição abre no lugar do clique, sem janela do navegador; confirmações de
+salvamento aparecem num aviso embaixo que some sozinho em poucos segundos.
+
+**Fuso horário:** todos os cálculos de "agora" (horários de hoje já passados,
+assinatura, bloqueios) usam o fuso da barbearia, **America/Sao_Paulo**,
+independente do fuso do servidor.

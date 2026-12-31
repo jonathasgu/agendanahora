@@ -25,6 +25,9 @@ CREATE TABLE IF NOT EXISTS shops (
   address TEXT,     -- endereço do estabelecimento
   instagram TEXT,   -- usuário do Instagram, sem @ (ex.: barbearia.do.ze)
   whatsapp TEXT,    -- WhatsApp só com dígitos, com 55 na frente (ex.: 5562999991234)
+  theme TEXT NOT NULL DEFAULT 'marinho', -- paleta de cores de fundo escolhida pelo dono
+  lunch_start TEXT, -- pausa de almoço (HH:MM) ou NULL = sem pausa
+  lunch_end TEXT,
   trial_ends_at TEXT,
   paid_until TEXT,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
@@ -80,7 +83,7 @@ CREATE TABLE IF NOT EXISTS appointments (
   total_price_cents INTEGER NOT NULL DEFAULT 0,   -- soma dos serviços escolhidos
   total_duration_min INTEGER NOT NULL DEFAULT 0,  -- soma das durações (end_time - start_time)
   notes TEXT, -- observação opcional do cliente ao agendar (ex.: "sou do plano mensal")
-  status TEXT NOT NULL DEFAULT 'agendado', -- agendado | concluido | cancelado
+  status TEXT NOT NULL DEFAULT 'agendado', -- agendado | concluido | cancelado | faltou
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 -- Um agendamento pode ter vários serviços; guardamos nome/preço/duração da época
@@ -132,6 +135,23 @@ if (!svcCols.includes('description'))
 const proCols = db.prepare('PRAGMA table_info(professionals)').all().map((c) => c.name);
 if (!proCols.includes('role'))
   db.exec('ALTER TABLE professionals ADD COLUMN role TEXT');
+
+// Migração: paleta de cores de fundo + pausa de almoço (escolhas do dono).
+// Fundo padrão continua o escuro atual ('marinho'); almoço começa desligado.
+if (!shopCols.includes('theme'))
+  db.exec("ALTER TABLE shops ADD COLUMN theme TEXT NOT NULL DEFAULT 'marinho'");
+if (!shopCols.includes('lunch_start'))
+  db.exec('ALTER TABLE shops ADD COLUMN lunch_start TEXT');
+if (!shopCols.includes('lunch_end'))
+  db.exec('ALTER TABLE shops ADD COLUMN lunch_end TEXT');
+
+// Migração: "Excluir" serviço/profissional é exclusão suave (deleted=1):
+// some do painel e da página, mas o histórico de agendamentos continua íntegro.
+// É diferente de "desligado" (active=0), que só esconde da página do cliente.
+if (!svcCols.includes('deleted'))
+  db.exec('ALTER TABLE services ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0');
+if (!proCols.includes('deleted'))
+  db.exec('ALTER TABLE professionals ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0');
 
 const semServicos = db.prepare(
   `SELECT a.id, a.service_id, a.start_time, a.end_time, s.name, s.price_cents
