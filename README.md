@@ -164,4 +164,4 @@ no SQLite — suficiente para os primeiros clientes.
 
 ## Visual
 
-Tema escuro azul-marinho igual ao espaço de teste: faixa listrada de barbearia, cards de serviço com descrição curta e preço âmbar, profissionais com função, grade de dias (fechado marcado) e horários, coluna "Seus dados" com resumo e total no local. O dono edita a descrição de cada serviço e a função de cada profissional no painel (abas Serviços e Equipe).
+Tema escuro azul-marinho igual ao espaço de teste: faixa listrada de barbearia, cards de serviço com descrição curta e preço âmbar, profissionais com função, grade de dias (fechado marcado) e horários, coluna "Seus dados" com resumo e total no local. O dono edita a descrição de cada serviço e a função de cada profissional no painel (abas Serviços e Equipe). Toda edição do painel abre no lugar — remarcar na linha logo abaixo do agendamento, serviço/profissional dentro do próprio card, já preenchida e com foco no primeiro campo — sem janela do navegador no topo da tela; confirmações de salvamento aparecem num aviso fixo embaixo, visível de qualquer ponto da página.

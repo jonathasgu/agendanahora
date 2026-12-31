@@ -43,7 +43,7 @@
 <div class="wrap">
   <h1 id="title" class="panel-title">Painel</h1>
   <p class="muted">Sua página pública: <a id="publicLink" target="_blank"></a> · <span id="planInfo"></span></p>
-  <div class="error" id="error"></div>
+  <div class="error sticky-error" id="error"></div>
   <div class="tabs">
     <button class="tab active" data-tab="agenda">Agenda</button>
     <button class="tab" data-tab="servicos">Serviços</button>
@@ -155,12 +155,48 @@
     </form>
   </section>
 </div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
 <script src="/app.js"></script>
 <script>
 const $ = (id) => document.getElementById(id);
 let me;
 const weekdayNames = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];
 const fmtDate = (d) => d.split('-').reverse().join('/');
+
+// Confirmação de salvamento visível de qualquer ponto da página (sem alert no topo).
+let toastTimer;
+function showToast(msg) {
+  const t = $('toast');
+  t.textContent = msg;
+  t.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove('show'), 3500);
+}
+// Edição no lugar: o formulário abre dentro do item clicado (card ou linha logo
+// abaixo do agendamento), com foco no primeiro campo — nada de janela do navegador no topo
+// da tela nem de rolar a página para achar onde editar.
+function closeInlineEdits() {
+  document.querySelectorAll('.inline-edit-form').forEach((f) => {
+    const row = f.closest('tr.inline-edit-row');
+    (row || f).remove();
+  });
+}
+function wireInlineEdit(form, btn) {
+  const close = () => {
+    const row = form.closest('tr.inline-edit-row');
+    (row || form).remove();
+    if (btn) btn.focus();
+  };
+  form.querySelector('[data-cancel]').addEventListener('click', close);
+  form.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') { e.preventDefault(); close(); }
+  });
+}
+function focusInlineEdit(form) {
+  form.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  const first = form.querySelector('input, select, textarea');
+  if (first) { first.focus({ preventScroll: true }); if (first.select) first.select(); }
+}
 
 document.querySelectorAll('.tab').forEach((t) => t.addEventListener('click', () => {
   document.querySelectorAll('.tab').forEach((x) => x.classList.remove('active'));
@@ -184,11 +220,15 @@ async function loadMe() {
   renderServices(); renderProfessionals(); renderHours(); renderBlocks();
 }
 
+let agendaAppointments = [];
+let agendaDays = 1;
 async function loadAgenda(days = 1) {
+  agendaDays = days;
   const from = $('agendaDate').value;
   const toDate = new Date(from + 'T12:00:00'); toDate.setDate(toDate.getDate() + days - 1);
   const to = toDate.toISOString().slice(0, 10);
   const { appointments } = await api(`/api/painel/agenda?from=${from}&to=${to}`);
+  agendaAppointments = appointments;
   const valid = appointments.filter((a) => a.status !== 'cancelado');
   const totalOf = (a) => a.total_price_cents ?? a.price_cents ?? 0;
   $('agendaSummary').textContent = `${valid.length} agendamento(s) · previsão ${brl(valid.reduce((s, a) => s + totalOf(a), 0))}`;
@@ -201,19 +241,51 @@ async function loadAgenda(days = 1) {
     <td><span class="badge ${a.status}">${a.status}</span></td>
     <td>${a.status === 'agendado' ? `
       <button class="btn small secondary" onclick="setStatus(${a.id},'concluido')">Concluir</button>
-      <button class="btn small secondary" onclick="reschedule(${a.id})">Remarcar</button>
+      <button class="btn small secondary" onclick="reschedule(${a.id}, this)">Remarcar</button>
       <button class="btn small danger" onclick="setStatus(${a.id},'cancelado')">Cancelar</button>` : ''}</td>
   </tr>`).join('') : '<tr><td colspan="8" class="muted">Nenhum agendamento no período.</td></tr>';
 }
 window.setStatus = async (id, status) => {
-  try { await api(`/api/painel/appointments/${id}`, { method: 'PATCH', body: { status } }); loadAgenda(); }
+  try { await api(`/api/painel/appointments/${id}`, { method: 'PATCH', body: { status } }); loadAgenda(agendaDays); }
   catch (err) { showError($('error'), err); }
 };
-window.reschedule = async (id) => {
-  const date = prompt('Nova data (AAAA-MM-DD):'); if (!date) return;
-  const start_time = prompt('Novo horário (HH:MM):'); if (!start_time) return;
-  try { await api(`/api/painel/appointments/${id}`, { method: 'PATCH', body: { date, start_time } }); loadAgenda(); }
-  catch (err) { showError($('error'), err); }
+// Remarcar abre o formulário na linha logo abaixo do agendamento clicado,
+// já preenchido com a data/horário atuais (clicar de novo fecha).
+window.reschedule = (id, btn) => {
+  const row = btn.closest('tr');
+  const openRow = document.querySelector('tr.inline-edit-row');
+  const wasOpenHere = openRow && openRow.previousElementSibling === row;
+  closeInlineEdits();
+  if (wasOpenHere) return;
+  const a = agendaAppointments.find((x) => x.id === id);
+  if (!a) return;
+  const editRow = document.createElement('tr');
+  editRow.className = 'inline-edit-row';
+  editRow.innerHTML = `<td colspan="8"><form class="inline-edit inline-edit-form" id="rescheduleForm-${id}">
+    <h4>Remarcar — ${esc(a.client_name)} (${fmtDate(a.date)} às ${a.start_time})</h4>
+    <div class="row">
+      <div><label>Nova data</label><input type="date" name="date" value="${a.date}" required></div>
+      <div><label>Novo horário</label><input type="time" name="start_time" value="${a.start_time}" required></div>
+    </div>
+    <div class="error"></div>
+    <div class="inline-edit-actions">
+      <button class="btn small">Salvar novo horário</button>
+      <button type="button" class="btn small secondary" data-cancel>Cancelar</button>
+    </div>
+  </form></td>`;
+  row.after(editRow);
+  const form = editRow.querySelector('form');
+  wireInlineEdit(form, btn);
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      await api(`/api/painel/appointments/${id}`, { method: 'PATCH', body: {
+        date: form.elements.date.value, start_time: form.elements.start_time.value } });
+      showToast('Horário remarcado!');
+      loadAgenda(agendaDays);
+    } catch (err) { showError(form.querySelector('.error'), err); }
+  });
+  focusInlineEdit(form);
 };
 $('agendaDate').addEventListener('change', () => loadAgenda(1));
 $('weekBtn').addEventListener('click', () => loadAgenda(7));
@@ -223,20 +295,54 @@ function renderServices() {
     <strong>${esc(s.name)}</strong> · <span style="color:var(--amber);font-weight:800">${brl(s.price_cents)}</span> · ${s.duration_min} min ${s.active ? '' : '<span class="badge cancelado">inativo</span>'}
     ${s.description ? `<div class="muted" style="margin-top:4px">${esc(s.description)}</div>` : ''}
     <div style="margin-top:8px">
-      <button class="btn small secondary" onclick="editService(${s.id})">Editar preço/duração/descrição</button>
+      <button class="btn small secondary" onclick="editService(${s.id}, this)">Editar preço/duração/descrição</button>
       ${s.active ? `<button class="btn small danger" onclick="deleteService(${s.id})">Desativar</button>`
                  : `<button class="btn small secondary" onclick="activateService(${s.id})">Reativar</button>`}
     </div></div>`).join('') || '<p class="muted">Nenhum serviço cadastrado.</p>';
 }
-window.editService = async (id) => {
+// Editar serviço abre o formulário dentro do próprio card clicado,
+// já preenchido (clicar de novo fecha).
+window.editService = (id, btn) => {
+  const card = btn.closest('.card');
+  const wasOpenHere = card.querySelector('.inline-edit-form');
+  closeInlineEdits();
+  if (wasOpenHere) return;
   const s = me.services.find((x) => x.id === id);
-  const price = prompt('Preço (R$):', (s.price_cents / 100).toFixed(2)); if (price === null) return;
-  const duration = prompt('Duração (min):', s.duration_min); if (duration === null) return;
-  const description = prompt('Descrição curta (aparece no card):', s.description || ''); if (description === null) return;
-  await api(`/api/painel/services/${id}`, { method: 'PATCH', body: {
-    price_cents: Math.round(parseFloat(price.replace(',', '.')) * 100), duration_min: Number(duration),
-    description } });
-  loadMe();
+  if (!s) return;
+  const form = document.createElement('form');
+  form.className = 'inline-edit inline-edit-form';
+  form.id = `serviceEditForm-${id}`;
+  form.innerHTML = `
+    <h4>Editar — ${esc(s.name)}</h4>
+    <div class="row">
+      <div><label>Preço (R$)</label>
+        <input name="price" type="number" step="0.01" min="0" value="${(s.price_cents / 100).toFixed(2)}" required></div>
+      <div><label>Duração (min)</label>
+        <input name="duration" type="number" min="5" step="5" value="${s.duration_min}" required></div>
+      <div><label>Descrição curta (aparece no card)</label>
+        <input name="description" maxlength="160" value="${esc(s.description || '')}"></div>
+    </div>
+    <div class="error"></div>
+    <div class="inline-edit-actions">
+      <button class="btn small">Salvar</button>
+      <button type="button" class="btn small secondary" data-cancel>Cancelar</button>
+    </div>`;
+  card.appendChild(form);
+  wireInlineEdit(form, btn);
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const price = parseFloat(String(form.elements.price.value).replace(',', '.'));
+    if (!Number.isFinite(price) || price < 0)
+      return showError(form.querySelector('.error'), new Error('Informe um preço válido.'));
+    try {
+      await api(`/api/painel/services/${id}`, { method: 'PATCH', body: {
+        price_cents: Math.round(price * 100), duration_min: Number(form.elements.duration.value),
+        description: form.elements.description.value } });
+      showToast('Serviço atualizado!');
+      loadMe();
+    } catch (err) { showError(form.querySelector('.error'), err); }
+  });
+  focusInlineEdit(form);
 };
 window.deleteService = async (id) => { await api(`/api/painel/services/${id}`, { method: 'DELETE' }); loadMe(); };
 window.activateService = async (id) => { await api(`/api/painel/services/${id}`, { method: 'PATCH', body: { active: 1 } }); loadMe(); };
@@ -245,25 +351,63 @@ $('serviceForm').addEventListener('submit', async (e) => {
   await api('/api/painel/services', { method: 'POST', body: {
     name: $('svcName').value, price_cents: Math.round(parseFloat($('svcPrice').value) * 100),
     duration_min: Number($('svcDuration').value), description: $('svcDescription').value } });
-  e.target.reset(); loadMe();
+  e.target.reset(); showToast('Serviço adicionado!'); loadMe();
 });
 
 function renderProfessionals() {
   $('professionalsList').innerHTML = me.professionals.map((p) => `<div class="card" style="margin-bottom:10px">
     <strong>${esc(p.name)}</strong>${p.role ? ` <span class="muted">· ${esc(p.role)}</span>` : ''} ${p.active ? '' : '<span class="badge cancelado">inativo</span>'}
     <div style="margin-top:8px">
+      <button class="btn small secondary" onclick="editProfessional(${p.id}, this)">Editar nome/função</button>
       ${p.active ? `<button class="btn small danger" onclick="deleteProfessional(${p.id})">Desativar</button>`
                  : `<button class="btn small secondary" onclick="activateProfessional(${p.id})">Reativar</button>`}
     </div></div>`).join('') || '<p class="muted">Nenhum profissional cadastrado.</p>';
   $('blockProfessional').innerHTML = '<option value="">Loja toda</option>' +
     me.professionals.filter((p) => p.active).map((p) => `<option value="${p.id}">${esc(p.name)}</option>`).join('');
 }
+// Editar profissional abre o formulário dentro do próprio card clicado,
+// já preenchido (clicar de novo fecha).
+window.editProfessional = (id, btn) => {
+  const card = btn.closest('.card');
+  const wasOpenHere = card.querySelector('.inline-edit-form');
+  closeInlineEdits();
+  if (wasOpenHere) return;
+  const p = me.professionals.find((x) => x.id === id);
+  if (!p) return;
+  const form = document.createElement('form');
+  form.className = 'inline-edit inline-edit-form';
+  form.id = `professionalEditForm-${id}`;
+  form.innerHTML = `
+    <h4>Editar — ${esc(p.name)}</h4>
+    <div class="row">
+      <div><label>Nome</label><input name="name" value="${esc(p.name)}" required></div>
+      <div><label>Função</label>
+        <input name="role" maxlength="60" placeholder="Ex.: Barbeiro e dono" value="${esc(p.role || '')}"></div>
+    </div>
+    <div class="error"></div>
+    <div class="inline-edit-actions">
+      <button class="btn small">Salvar</button>
+      <button type="button" class="btn small secondary" data-cancel>Cancelar</button>
+    </div>`;
+  card.appendChild(form);
+  wireInlineEdit(form, btn);
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      await api(`/api/painel/professionals/${id}`, { method: 'PATCH', body: {
+        name: form.querySelector('[name="name"]').value, role: form.elements.role.value } });
+      showToast('Profissional atualizado!');
+      loadMe();
+    } catch (err) { showError(form.querySelector('.error'), err); }
+  });
+  focusInlineEdit(form);
+};
 window.deleteProfessional = async (id) => { await api(`/api/painel/professionals/${id}`, { method: 'DELETE' }); loadMe(); };
 window.activateProfessional = async (id) => { await api(`/api/painel/professionals/${id}`, { method: 'PATCH', body: { active: 1 } }); loadMe(); };
 $('professionalForm').addEventListener('submit', async (e) => {
   e.preventDefault();
   await api('/api/painel/professionals', { method: 'POST', body: { name: $('proName').value, role: $('proRole').value } });
-  e.target.reset(); loadMe();
+  e.target.reset(); showToast('Profissional adicionado!'); loadMe();
 });
 
 function renderHours() {
@@ -279,7 +423,7 @@ $('saveSlotInterval').addEventListener('click', async () => {
     const r = await api('/api/painel/settings', { method: 'PUT', body: {
       slot_interval_min: Number($('slotInterval').value) } });
     me.slot_interval_min = r.slot_interval_min;
-    alert(`Intervalo de ${r.slot_interval_min} minutos salvo! Já vale na sua página pública.`);
+    showToast(`Intervalo de ${r.slot_interval_min} minutos salvo! Já vale na sua página pública.`);
   } catch (err) { showError($('error'), err); }
 });
 function renderPaymentMethods() {
@@ -300,7 +444,7 @@ $('savePaymentMethods').addEventListener('click', async () => {
     const r = await api('/api/painel/settings', { method: 'PUT', body: { payment_methods: methods } });
     me.payment_methods = r.payment_methods;
     renderPaymentMethods();
-    alert(`Formas de pagamento salvas: ${r.payment_methods_label}. Já estão na sua página pública.`);
+    showToast(`Formas de pagamento salvas: ${r.payment_methods_label}. Já estão na sua página pública.`);
   } catch (err) { showError($('error'), err); }
 });
 $('saveHours').addEventListener('click', async () => {
@@ -309,7 +453,7 @@ $('saveHours').addEventListener('click', async () => {
     close_time: $(`close-${h.weekday}`).value, closed: $(`closed-${h.weekday}`).checked ? 1 : 0,
   }));
   await api('/api/painel/working-hours', { method: 'PUT', body: { hours } });
-  alert('Horários salvos!');
+  showToast('Horários salvos!');
 });
 
 function renderBlocks() {
@@ -388,7 +532,7 @@ $('profileForm').addEventListener('submit', async (e) => {
     if (pendingLogo !== undefined) body.logo = pendingLogo;
     await api('/api/painel/profile', { method: 'PUT', body });
     await loadMe();
-    alert('Apresentação salva! Já está valendo na sua página pública.');
+    showToast('Apresentação salva! Já está valendo na sua página pública.');
   } catch (err) { showError($('error'), err); }
 });
 

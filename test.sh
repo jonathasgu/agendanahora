@@ -399,5 +399,38 @@ grep -q '📍 Testar rota' "$TMP/painel-logos.html" && fail "emoji de pino ainda
 grep -qi 'tiktok' "$TMP/agendar-logos.html" && fail "TikTok não deveria existir na página do cliente"
 grep -qi 'tiktok' "$TMP/painel-logos.html" && fail "TikTok não deveria existir no painel"
 
+echo "31) Edição no lugar no painel: sem prompt()/alert() abrindo no topo; remarcar funciona"
+curl -sf "$BASE/painel" > "$TMP/painel-edicao.html" || fail "HTML painel (edição no lugar)"
+grep -q 'prompt(' "$TMP/painel-edicao.html" && fail "painel ainda usa prompt() (abre no topo da tela)"
+grep -q 'alert(' "$TMP/painel-edicao.html" && fail "painel ainda usa alert() (abre longe do clique)"
+# remarcar: formulário inline na linha abaixo do agendamento clicado, já preenchido
+grep -q 'inline-edit-row' "$TMP/painel-edicao.html" || fail "linha de edição inline do remarcar"
+grep -q 'rescheduleForm-' "$TMP/painel-edicao.html" || fail "formulário inline de remarcar"
+grep -q 'Salvar novo horário' "$TMP/painel-edicao.html" || fail "botão salvar do remarcar inline"
+# editar serviço/profissional: formulário inline dentro do próprio card
+grep -q 'serviceEditForm-' "$TMP/painel-edicao.html" || fail "formulário inline de editar serviço"
+grep -q 'professionalEditForm-' "$TMP/painel-edicao.html" || fail "formulário inline de editar profissional"
+grep -q 'Editar nome/função' "$TMP/painel-edicao.html" || fail "botão editar profissional"
+# foco/scroll até o formulário e confirmação visível onde o dono está
+grep -q 'scrollIntoView' "$TMP/painel-edicao.html" || fail "rolar até o formulário de edição"
+grep -q 'id="toast"' "$TMP/painel-edicao.html" || fail "toast de confirmação no painel"
+grep -q 'sticky-error' "$TMP/painel-edicao.html" || fail "erro do painel visível sem rolar pro topo"
+curl -sf "$BASE/style.css" | grep -q 'inline-edit' || fail "CSS da edição inline"
+# remarcar de verdade pela API que o formulário inline usa
+BOOK31=$(curl -sf -X POST "$BASE/api/shop/barbearia-do-ze/book" -H 'Content-Type: application/json' \
+  -d "{\"service_id\":$SERVICE_ID,\"professional_id\":$PRO_ID,\"date\":\"$DATE2\",\"start_time\":\"16:00\",\"client_name\":\"Cliente Remarcar\",\"client_whatsapp\":\"(62) 91111-0000\"}") \
+  || fail "agendar para remarcar"
+APPT31_ID=$(echo "$BOOK31" | node -e "let d='';process.stdin.on('data',c=>d+=c).on('end',()=>console.log(JSON.parse(d).id))")
+curl -sf -b "$TMP/cookies.txt" -X PATCH "$BASE/api/painel/appointments/$APPT31_ID" \
+  -H 'Content-Type: application/json' -d "{\"date\":\"$DATE2\",\"start_time\":\"16:30\"}" \
+  | grep -q '"ok":true' || fail "PATCH remarcar"
+curl -sf -b "$TMP/cookies.txt" "$BASE/api/painel/agenda?from=$DATE2&to=$DATE2" > "$TMP/agenda31.json" \
+  || fail "agenda após remarcar"
+node -e "
+const r = JSON.parse(require('fs').readFileSync('$TMP/agenda31.json', 'utf8'));
+const a = r.appointments.find((x) => x.client_name === 'Cliente Remarcar');
+if (!a || a.start_time !== '16:30') { console.error('remarcar não pegou:', a); process.exit(1); }
+" || fail "agendamento remarcado para 16:30 na agenda"
+
 echo ""
 echo "✅ Todos os testes passaram."

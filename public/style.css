@@ -242,3 +242,24 @@ tbody tr:hover{background:rgba(58,76,114,.22)}
 .badge.concluido{background:rgba(47,224,122,.18);color:#8ff0b8}
 .badge.cancelado{background:rgba(255,107,107,.18);color:#ff9c9c}
 footer{text-align:center;color:var(--muted2);padding:34px 20px}
+
+/* edição no lugar: o formulário abre dentro do item clicado (card do serviço/
+   profissional ou linha logo abaixo do agendamento), nunca no topo da página */
+.inline-edit{margin-top:14px;padding:16px;border:1px solid var(--amber2);border-radius:12px;
+  background:linear-gradient(180deg,#2a3350,#212c49);
+  box-shadow:0 0 0 1px rgba(255,176,32,.35) inset,0 10px 26px rgba(0,0,0,.35)}
+.inline-edit h4{margin:0 0 12px;font-size:16px;color:var(--amber)}
+.inline-edit .error{margin:12px 0 0}
+.inline-edit-actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:14px}
+tr.inline-edit-row>td{background:rgba(255,176,32,.06);padding:0 10px 14px}
+tr.inline-edit-row:hover{background:transparent}
+tr.inline-edit-row .inline-edit{margin-top:4px}
+/* erro do painel fica visível onde o dono está, sem precisar rolar pro topo */
+.error.sticky-error{position:sticky;top:12px;z-index:60;box-shadow:0 12px 30px rgba(0,0,0,.45)}
+/* confirmação de salvamento: aviso fixo embaixo, visível de qualquer ponto da página */
+.toast{position:fixed;left:50%;bottom:22px;transform:translate(-50%,16px);z-index:70;
+  max-width:min(92vw,560px);background:linear-gradient(180deg,#1e4633,#173a2a);
+  border:1px solid rgba(47,224,122,.55);color:#c9f7dc;border-radius:14px;padding:14px 20px;
+  font-weight:700;text-align:center;box-shadow:0 18px 44px rgba(0,0,0,.5);
+  opacity:0;pointer-events:none;transition:opacity .2s,transform .2s}
+.toast.show{opacity:1;transform:translate(-50%,0)}
