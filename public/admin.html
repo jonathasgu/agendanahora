@@ -1,0 +1,366 @@
+<!DOCTYPE html>
+<html lang="pt-BR" data-theme="marinho"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Administrador — AgendaNaHora</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;500;600;700;800&family=Bebas+Neue&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/style.css"></head>
+<body>
+<header class="top"><div class="wrap"><a class="logo" href="/">Agenda<span>NaHora</span></a>
+<button class="btn small secondary" id="logout" style="display:none">Sair</button></div></header>
+<div class="barber-stripe"></div>
+
+<div class="wrap" id="loadingView">
+  <div class="loading"><div class="font-display">Abrindo o administrador…</div><p>Um instante…</p></div>
+</div>
+
+<!-- painel desabilitado: falta a variável de ambiente ADMIN_PASSWORD -->
+<div class="wrap" id="disabledView" style="display:none">
+  <div class="auth-card" style="max-width:560px">
+    <h1>Administrador desabilitado</h1>
+    <p class="muted">Para ligar este painel, defina a variável de ambiente
+      <strong>ADMIN_PASSWORD</strong> no servidor, com uma senha forte de pelo menos
+      8 caracteres, e reinicie o serviço. A senha nunca fica no código.</p>
+    <p class="muted"><strong>No Railway:</strong> abra o projeto → clique no serviço
+      <em>agendanahora</em> → aba <em>Variables</em> → <em>New Variable</em> →
+      nome <strong>ADMIN_PASSWORD</strong>, valor = sua senha → salve (o Railway
+      reinicia sozinho). Depois volte aqui e entre com essa senha.</p>
+    <p class="muted"><strong>No seu computador:</strong> rode
+      <code>ADMIN_PASSWORD=sua-senha node server.js</code> e abra
+      <code>http://localhost:3000/admin</code>.</p>
+  </div>
+</div>
+
+<!-- login do administrador -->
+<div class="wrap" id="loginView" style="display:none">
+  <div class="auth-card">
+    <h1>Painel do administrador</h1>
+    <p class="muted">Área do dono do AgendaNaHora: barbearias, planos e pagamentos.</p>
+    <div class="error" id="loginError" role="alert"></div>
+    <form id="loginForm">
+      <div class="field"><label for="adminPassword">Senha do administrador</label>
+        <input id="adminPassword" type="password" required autocomplete="current-password"></div>
+      <button class="btn" style="width:100%">Entrar</button>
+    </form>
+  </div>
+</div>
+
+<!-- painel -->
+<div class="wrap" id="adminView" style="display:none">
+  <h1 class="panel-title">Administrador</h1>
+  <p class="panel-subtitle">Barbearias cadastradas, planos e pagamentos recebidos via Pix.
+    Pagou por fora? Ative aqui e fica registrado no histórico.</p>
+  <div class="error sticky-error" id="error" role="alert"></div>
+
+  <div class="stat-cards admin" id="summaryCards" style="margin-top:18px"></div>
+
+  <h2 class="admin-section-title">Barbearias</h2>
+  <div class="admin-filters">
+    <input type="search" id="search" placeholder="Buscar por nome, e-mail ou endereço (slug)…">
+    <select id="statusFilter" aria-label="Filtrar por status">
+      <option value="">Todos os status</option>
+      <option value="trial">Em teste</option>
+      <option value="ativo">Ativas pagantes</option>
+      <option value="vencido">Vencidas</option>
+      <option value="cancelado">Canceladas</option>
+    </select>
+  </div>
+  <div id="shopsList"></div>
+
+  <h2 class="admin-section-title">Histórico de pagamentos e ativações</h2>
+  <div id="paymentsList"></div>
+
+  <h2 class="admin-section-title">Configurações de cobrança</h2>
+  <div class="panel-card">
+    <p class="muted" style="font-size:14px;margin-top:0">Preços sugeridos ao ativar um plano e o
+      contato que o dono da barbearia vê no painel dele quando o teste ou o plano
+      estiver acabando.</p>
+    <form id="settingsForm">
+      <div class="form-grid">
+        <div class="field"><label for="priceMonthly">Preço mensal (R$)</label>
+          <input id="priceMonthly" inputmode="decimal" placeholder="39,00"></div>
+        <div class="field"><label for="priceAnnual">Preço anual (R$)</label>
+          <input id="priceAnnual" inputmode="decimal" placeholder="359,00"></div>
+        <div class="field"><label for="renewWhatsapp">Seu WhatsApp para renovação (com DDD)</label>
+          <input id="renewWhatsapp" placeholder="62 99999-1234">
+          <p class="field-help">É o número que aparece no botão "Renovar no WhatsApp"
+            do painel da barbearia. Vazio = sem botão.</p></div>
+        <div class="field"><label for="renewText">Texto do aviso de renovação</label>
+          <input id="renewText" maxlength="300"
+            placeholder="Para renovar, chama no WhatsApp e paga via Pix que a gente ativa na hora."></div>
+      </div>
+      <button class="btn" type="submit">Salvar configurações</button>
+    </form>
+  </div>
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<script src="/app.js"></script>
+<script>
+const $ = (id) => document.getElementById(id);
+let overview = null;
+const STATUS_LABEL = { trial: 'Em teste', ativo: 'Ativa', vencido: 'Vencida', cancelado: 'Cancelada' };
+const KIND_LABEL = { mensal: 'Mensal (30 dias)', anual: 'Anual (365 dias)', teste: 'Extensão de teste', ajuste: 'Ajuste manual' };
+
+let toastTimer;
+function showToast(msg) {
+  const t = $('toast');
+  t.textContent = msg;
+  t.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove('show'), 3500);
+}
+function show(view) {
+  ['loadingView', 'disabledView', 'loginView', 'adminView'].forEach((id) =>
+    $(id).style.display = id === view ? 'block' : 'none');
+  $('logout').style.display = view === 'adminView' ? '' : 'none';
+}
+const centsToInput = (cents) => (cents / 100).toFixed(2).replace('.', ',');
+const inputToCents = (value) => {
+  const n = Number(String(value || '').trim().replace(/\./g, '').replace(',', '.'));
+  return Number.isFinite(n) && n >= 0 ? Math.round(n * 100) : null;
+};
+
+async function loadOverview() {
+  overview = await api('/api/admin/overview');
+  renderSummary(); renderShops(); renderPayments(); renderSettings();
+  show('adminView');
+}
+async function boot() {
+  try {
+    await loadOverview();
+  } catch (err) {
+    if (/desabilitado/i.test(err.message)) show('disabledView');
+    else show('loginView');
+  }
+}
+
+$('loginForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  hideError($('loginError'));
+  try {
+    await api('/api/admin/login', { method: 'POST', body: { password: $('adminPassword').value } });
+    $('adminPassword').value = '';
+    await loadOverview();
+  } catch (err) {
+    if (/desabilitado/i.test(err.message)) show('disabledView');
+    else showError($('loginError'), err);
+  }
+});
+$('logout').addEventListener('click', async () => {
+  await api('/api/admin/logout', { method: 'POST' });
+  show('loginView');
+});
+
+function renderSummary() {
+  const s = overview.summary;
+  const card = (label, value, accent) =>
+    `<div class="stat-card"><div class="stat-label">${label}</div>
+     <div class="stat-value${accent ? ' accent' : ''}">${value}</div></div>`;
+  $('summaryCards').innerHTML =
+    card('Barbearias', s.total_shops)
+    + card('Em teste', s.trial)
+    + card('Ativas pagantes', s.active)
+    + card('Vencidas', s.overdue + s.cancelled)
+    + card('Receita mensal estimada', brl(s.monthly_revenue_estimate_cents), true)
+    + card('Recebido no mês', brl(s.received_month_cents), true);
+}
+
+function daysLeftText(shop) {
+  if (!shop.ends_at) return 'sem vencimento definido';
+  const when = fmtDate(shop.ends_at);
+  if (shop.days_left > 1) return `vence em ${when} (faltam ${shop.days_left} dias)`;
+  if (shop.days_left === 1) return `vence amanhã (${when})`;
+  if (shop.days_left === 0) return `vence hoje (${when})`;
+  return `venceu em ${when} (há ${-shop.days_left} ${shop.days_left === -1 ? 'dia' : 'dias'})`;
+}
+
+function renderShops() {
+  const term = $('search').value.trim().toLowerCase();
+  const status = $('statusFilter').value;
+  const list = overview.shops.filter((shop) =>
+    (!status || shop.effective_status === status)
+    && (!term || [shop.name, shop.email, shop.slug].some((v) => v.toLowerCase().includes(term))));
+  if (!list.length) {
+    $('shopsList').innerHTML = '<div class="empty-list">Nenhuma barbearia encontrada com esse filtro.</div>';
+    return;
+  }
+  $('shopsList').innerHTML = list.map((shop) => `
+    <div class="shop-card" data-shop-card="${shop.id}">
+      <div class="shop-card-head">
+        <div class="shop-card-name">${esc(shop.name)}
+          <span class="badge ${shop.effective_status}">${STATUS_LABEL[shop.effective_status]}</span></div>
+        <a href="/${esc(shop.slug)}" target="_blank" rel="noopener">/${esc(shop.slug)}</a>
+      </div>
+      <div class="shop-card-meta">
+        Dono: <strong>${esc(shop.email)}</strong>
+        ${shop.owner_whatsapp_display ? ` · WhatsApp do dono <a href="${esc(shop.owner_whatsapp_url)}" target="_blank" rel="noopener">${esc(shop.owner_whatsapp_display)}</a>` : ' · sem WhatsApp do dono cadastrado'}
+        <br>Cadastro em ${fmtDate(String(shop.created_at).slice(0, 10))}
+        · Plano: <strong>${daysLeftText(shop)}</strong>
+        <br>Agendamentos: <strong>${shop.appointments_total}</strong> no total
+        · <strong>${shop.appointments_month}</strong> neste mês
+      </div>
+      <div class="shop-actions">
+        <button class="btn small" type="button" data-action="ativar_30" data-id="${shop.id}">Ativar 30 dias</button>
+        <button class="btn small secondary" type="button" data-action="ativar_365" data-id="${shop.id}">Ativar 365 dias</button>
+        <button class="btn small secondary" type="button" data-action="estender_teste_7" data-id="${shop.id}">+7 dias de teste</button>
+        <button class="btn small secondary" type="button" data-action="estender_teste_14" data-id="${shop.id}">+14 dias de teste</button>
+        <button class="btn small secondary" type="button" data-action="suporte" data-id="${shop.id}">Ver painel (suporte)</button>
+        ${shop.effective_status === 'ativo' || shop.effective_status === 'trial'
+          ? `<button class="btn small danger" type="button" data-action="marcar_vencido" data-id="${shop.id}">Marcar vencido</button>
+             <button class="btn small danger" type="button" data-action="cancelar" data-id="${shop.id}">Cancelar</button>`
+          : `<button class="btn small secondary" type="button" data-action="reativar" data-id="${shop.id}">Reativar</button>`}
+        <button class="btn small danger" type="button" data-action="excluir" data-id="${shop.id}">Excluir</button>
+      </div>
+      <div data-action-slot="${shop.id}"></div>
+    </div>`).join('');
+}
+$('search').addEventListener('input', renderShops);
+$('statusFilter').addEventListener('change', renderShops);
+
+function actionSlot(id) { return document.querySelector(`[data-action-slot="${id}"]`); }
+function closeActionForm(id) { const slot = actionSlot(id); if (slot) slot.innerHTML = ''; }
+
+// Formulário inline dentro do card (edição no lugar, como no resto do sistema).
+function openActionForm(shop, action) {
+  const slot = actionSlot(shop.id);
+  const settings = overview.settings;
+  let title; let extra = ''; let confirmLabel;
+  if (action === 'ativar_30' || action === 'ativar_365') {
+    const annual = action === 'ativar_365';
+    title = annual ? 'Ativar plano anual (365 dias)' : 'Ativar plano mensal (30 dias)';
+    confirmLabel = 'Confirmar ativação';
+    extra = `<div class="form-grid">
+      <div class="field"><label>Valor recebido (R$)</label>
+        <input name="amount" inputmode="decimal"
+          value="${centsToInput(annual ? settings.price_annual_cents : settings.price_monthly_cents)}"></div>
+      <div class="field"><label>Observação (opcional)</label>
+        <input name="note" placeholder="Ex.: Pix recebido em 31/12"></div>
+    </div>
+    <p class="field-help">Os dias somam a partir de hoje ou do vencimento atual, o que for maior — quem paga adiantado não perde dias.</p>`;
+  } else if (action === 'excluir') {
+    title = 'Excluir esta barbearia de vez?';
+    confirmLabel = 'Sim, excluir de vez';
+    extra = `<p class="field-help">Apaga a conta, serviços, equipe e todos os agendamentos de
+      <strong>${esc(shop.name)}</strong>. O histórico de pagamentos fica guardado, e o
+      e-mail/telefone dela não ganham outro teste grátis.
+      Para confirmar, digite o nome exato da barbearia:</p>
+      <div class="field"><input name="confirm_name" placeholder="${esc(shop.name)}" autocomplete="off"></div>`;
+  } else {
+    const titles = {
+      estender_teste_7: 'Estender o teste por +7 dias?',
+      estender_teste_14: 'Estender o teste por +14 dias?',
+      marcar_vencido: 'Marcar como vencido? A página pública pausa, sem apagar dados.',
+      cancelar: 'Cancelar o plano? A página pública pausa, sem apagar dados.',
+      reativar: 'Reativar o plano dentro do período vigente?',
+    };
+    title = titles[action];
+    confirmLabel = 'Sim, confirmar';
+  }
+  slot.innerHTML = `<form class="inline-edit" data-action-form="${action}">
+    <h4>${esc(title)}</h4>${extra}
+    <div class="error" role="alert"></div>
+    <div class="inline-edit-actions">
+      <button class="btn small${action === 'excluir' ? ' danger-solid' : ''}" type="submit">${confirmLabel}</button>
+      <button class="btn small secondary" type="button" data-cancel-action>Voltar</button>
+    </div></form>`;
+  slot.querySelector('[data-cancel-action]').addEventListener('click', () => closeActionForm(shop.id));
+  const firstInput = slot.querySelector('input');
+  if (firstInput) firstInput.focus();
+  slot.querySelector('form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const form = e.target;
+    const body = { action };
+    if (form.elements.amount) {
+      body.amount_cents = inputToCents(form.elements.amount.value);
+      if (body.amount_cents === null) {
+        showError(form.querySelector('.error'), new Error('Valor recebido inválido.'));
+        return;
+      }
+      body.note = form.elements.note.value;
+    }
+    if (form.elements.confirm_name) body.confirm_name = form.elements.confirm_name.value;
+    try {
+      const result = await api(`/api/admin/shops/${shop.id}/action`, { method: 'POST', body });
+      const messages = {
+        ativar_30: `Plano mensal ativado até ${fmtDate(result.paid_until)}!`,
+        ativar_365: `Plano anual ativado até ${fmtDate(result.paid_until)}!`,
+        estender_teste_7: `Teste estendido até ${fmtDate(result.trial_ends_at)}.`,
+        estender_teste_14: `Teste estendido até ${fmtDate(result.trial_ends_at)}.`,
+        marcar_vencido: 'Marcado como vencido. A página pública pausou.',
+        cancelar: 'Plano cancelado. A página pública pausou.',
+        reativar: 'Plano reativado!',
+        excluir: 'Barbearia excluída.',
+      };
+      showToast(messages[action] || 'Feito!');
+      await loadOverview();
+    } catch (err) {
+      showError(form.querySelector('.error'), err);
+    }
+  });
+  slot.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
+
+$('shopsList').addEventListener('click', async (e) => {
+  const btn = e.target.closest('[data-action]');
+  if (!btn) return;
+  const shop = overview.shops.find((s) => s.id === Number(btn.dataset.id));
+  if (!shop) return;
+  if (btn.dataset.action === 'suporte') {
+    try {
+      const result = await api(`/api/admin/shops/${shop.id}/support`, { method: 'POST' });
+      location.href = result.redirect;
+    } catch (err) { showError($('error'), err); }
+    return;
+  }
+  openActionForm(shop, btn.dataset.action);
+});
+
+function renderPayments() {
+  if (!overview.payments.length) {
+    $('paymentsList').innerHTML = '<div class="empty-list">Nenhum pagamento ou ativação registrado ainda. '
+      + 'Quando uma barbearia pagar via Pix, ative o plano dela acima e o registro aparece aqui.</div>';
+    return;
+  }
+  $('paymentsList').innerHTML = overview.payments.map((pay) => `
+    <div class="history-row">
+      <span><strong>${esc(pay.shop_name || 'Barbearia excluída')}</strong>
+        · ${KIND_LABEL[pay.kind] || esc(pay.kind)}
+        ${pay.days ? `· +${pay.days} dias` : ''}
+        ${pay.paid_until_after ? `· vencimento ${fmtDate(pay.paid_until_after)}` : ''}
+        <br><small class="muted">${fmtDate(String(pay.created_at).slice(0, 10))}
+        ${pay.note ? '· ' + esc(pay.note) : ''}</small></span>
+      <span class="history-value">${pay.amount_cents === null ? '—' : brl(pay.amount_cents)}</span>
+    </div>`).join('');
+}
+
+function renderSettings() {
+  const s = overview.settings;
+  $('priceMonthly').value = centsToInput(s.price_monthly_cents);
+  $('priceAnnual').value = centsToInput(s.price_annual_cents);
+  $('renewWhatsapp').value = s.renew_whatsapp_display || '';
+  $('renewText').value = s.renew_text;
+}
+$('settingsForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  hideError($('error'));
+  const monthly = inputToCents($('priceMonthly').value);
+  const annual = inputToCents($('priceAnnual').value);
+  if (monthly === null || annual === null) {
+    showError($('error'), new Error('Preço inválido. Use o formato 39,00.'));
+    return;
+  }
+  try {
+    await api('/api/admin/settings', { method: 'PUT', body: {
+      price_monthly_cents: monthly,
+      price_annual_cents: annual,
+      renew_whatsapp: $('renewWhatsapp').value,
+      renew_text: $('renewText').value,
+    }});
+    showToast('Configurações de cobrança salvas!');
+    await loadOverview();
+  } catch (err) { showError($('error'), err); }
+});
+
+boot();
+</script>
+</body></html>

@@ -9,9 +9,12 @@
 <div class="barber-stripe"></div>
 <div class="wrap"><div class="auth-card">
   <h1>Criar sua barbearia</h1>
-  <p class="muted">14 dias grátis, sem cartão. Leva 1 minuto. Sua página fica em
+  <p class="muted"><strong>14 dias grátis, não cobramos nada agora.</strong> Para começar o teste,
+    cadastre um cartão de crédito: a primeira cobrança só cai depois do teste,
+    se você não cancelar. Cancele quando quiser, sem pagar nada. Sua página fica em
     <strong>agendanahora.online/<span id="slugPreview">sua-barbearia</span></strong></p>
   <div class="error" id="error" role="alert"></div>
+  <div class="plan-banner warn" id="trialUsedNotice" style="display:none" role="alert"></div>
   <form id="form">
     <div class="field"><label for="name">Nome da barbearia/salão</label>
       <input id="name" required placeholder="Ex.: Barbearia do Zé" autocomplete="organization"></div>
@@ -20,13 +23,63 @@
       <small class="muted">Só letras minúsculas, números e hífen. Se deixar vazio, geramos pelo nome.</small></div>
     <div class="field"><label for="email">Seu e-mail</label>
       <input id="email" type="email" required autocomplete="email" placeholder="voce@email.com"></div>
-    <div class="field"><label for="whatsapp">WhatsApp da barbearia (com DDD)</label>
-      <input id="whatsapp" placeholder="Ex.: 62 99999-0000" inputmode="tel" autocomplete="tel">
-      <small class="muted">Aparece como botão na sua página para o cliente falar com você. Pode preencher depois no painel.</small></div>
+    <div class="field"><label for="whatsapp">Seu WhatsApp (com DDD)</label>
+      <input id="whatsapp" required placeholder="Ex.: 62 99999-0000" inputmode="tel" autocomplete="tel">
+      <small class="muted">É uma conta por e-mail e telefone — o teste grátis é uma vez só.
+        Esse número também aparece como botão na sua página; dá para trocar o da página depois, na aba Apresentação.</small></div>
     <div class="field"><label for="password">Senha</label>
       <input id="password" type="password" required minlength="6" autocomplete="new-password"
         placeholder="Mínimo 6 caracteres"></div>
-    <button class="btn" style="width:100%">Criar conta e começar →</button>
+
+    <fieldset class="billing-box">
+      <legend>Plano depois do teste</legend>
+      <div class="plan-options" role="radiogroup" aria-label="Plano depois do teste">
+        <label class="plan-option selected" id="planMensalBox">
+          <input type="radio" name="plan" value="mensal" checked>
+          <span class="plan-option-name">Mensal</span>
+          <span class="plan-option-price" id="priceMensal">R$ 39,00/mês</span>
+        </label>
+        <label class="plan-option" id="planAnualBox">
+          <input type="radio" name="plan" value="anual">
+          <span class="plan-option-name">Anual</span>
+          <span class="plan-option-price" id="priceAnual">R$ 359,00/ano</span>
+        </label>
+      </div>
+      <p class="muted" style="font-size:14px">Hoje: <strong>R$ 0,00</strong>. A primeira cobrança
+        (<span id="firstChargeAmount">R$ 39,00</span>) só cai no fim dos 14 dias, se você não cancelar.</p>
+    </fieldset>
+
+    <fieldset class="billing-box">
+      <legend>Cartão de crédito para o teste grátis</legend>
+      <p class="muted" style="font-size:14px;margin-top:0">Sem cartão, sem teste — é ele que garante
+        a cobrança automática no fim dos 14 dias. Nada é cobrado agora e você cancela quando quiser.
+        <span id="simulatedNote" style="display:none"><strong>Modo simulado:</strong> nenhum pagamento
+        real acontece; cartão terminado em 0002 é recusado na cobrança, para você testar.</span></p>
+      <div class="field"><label for="cardNumber">Número do cartão</label>
+        <input id="cardNumber" required inputmode="numeric" autocomplete="cc-number"
+          placeholder="0000 0000 0000 0000" maxlength="23"></div>
+      <div class="field"><label for="cardHolder">Nome impresso no cartão</label>
+        <input id="cardHolder" required autocomplete="cc-name" placeholder="Ex.: JOSE DA SILVA"></div>
+      <div class="form-grid">
+        <div class="field"><label for="cardExpiry">Validade (MM/AA)</label>
+          <input id="cardExpiry" required inputmode="numeric" autocomplete="cc-exp"
+            placeholder="MM/AA" maxlength="5"></div>
+        <div class="field"><label for="cardCvv">CVV</label>
+          <input id="cardCvv" required inputmode="numeric" autocomplete="cc-csc"
+            placeholder="3 dígitos atrás do cartão" maxlength="4"></div>
+      </div>
+      <div class="form-grid" id="holderInfoFields" style="display:none">
+        <div class="field"><label for="cardCpf">CPF do titular</label>
+          <input id="cardCpf" inputmode="numeric" placeholder="000.000.000-00" maxlength="14"></div>
+        <div class="field"><label for="cardCep">CEP do titular</label>
+          <input id="cardCep" inputmode="numeric" autocomplete="postal-code"
+            placeholder="00000-000" maxlength="9"></div>
+      </div>
+      <small class="muted">🔒 Quem guarda e cobra o cartão é o provedor de pagamento (Asaas).
+        O AgendaNaHora nunca guarda o número do seu cartão — só a bandeira e os 4 últimos dígitos.</small>
+    </fieldset>
+
+    <button class="btn" style="width:100%" id="submitBtn">Começar 14 dias grátis →</button>
   </form>
   <p class="muted">Já tem conta? <a href="/entrar">Entrar</a></p>
 </div></div>
@@ -36,18 +89,91 @@ const slugInput = document.getElementById('slug');
 slugInput.addEventListener('input', () => {
   document.getElementById('slugPreview').textContent = slugInput.value || 'sua-barbearia';
 });
+
+// preços e modo (simulado/real) vêm do servidor
+let prices = { mensal: 3900, anual: 35900 };
+api('/api/billing/config').then((cfg) => {
+  prices = { mensal: cfg.price_monthly_cents, anual: cfg.price_annual_cents };
+  document.getElementById('priceMensal').textContent = brl(prices.mensal) + '/mês';
+  document.getElementById('priceAnual').textContent = brl(prices.anual) + '/ano';
+  if (cfg.simulated) document.getElementById('simulatedNote').style.display = 'inline';
+  if (cfg.requires_holder_info) {
+    document.getElementById('holderInfoFields').style.display = 'grid';
+    document.getElementById('cardCpf').required = true;
+    document.getElementById('cardCep').required = true;
+  }
+  updatePlanSelection();
+}).catch(() => {});
+
+function selectedPlan() {
+  return document.querySelector('input[name="plan"]:checked').value;
+}
+function updatePlanSelection() {
+  const plan = selectedPlan();
+  document.getElementById('planMensalBox').classList.toggle('selected', plan === 'mensal');
+  document.getElementById('planAnualBox').classList.toggle('selected', plan === 'anual');
+  document.getElementById('firstChargeAmount').textContent = brl(prices[plan]);
+}
+document.querySelectorAll('input[name="plan"]').forEach((r) =>
+  r.addEventListener('change', updatePlanSelection));
+
+// máscaras do cartão (número, validade, CPF, CEP)
+const onlyDigits = (v, max) => v.replace(/\D/g, '').slice(0, max);
+document.getElementById('cardNumber').addEventListener('input', (e) => {
+  e.target.value = onlyDigits(e.target.value, 19).replace(/(\d{4})(?=\d)/g, '$1 ');
+});
+document.getElementById('cardExpiry').addEventListener('input', (e) => {
+  const d = onlyDigits(e.target.value, 4);
+  e.target.value = d.length > 2 ? d.slice(0, 2) + '/' + d.slice(2) : d;
+});
+document.getElementById('cardCvv').addEventListener('input', (e) => {
+  e.target.value = onlyDigits(e.target.value, 4);
+});
+document.getElementById('cardCpf').addEventListener('input', (e) => {
+  const d = onlyDigits(e.target.value, 11);
+  e.target.value = d.replace(/(\d{3})(\d)/, '$1.$2').replace(/(\d{3})(\d)/, '$1.$2')
+    .replace(/(\d{3})(\d{1,2})$/, '$1-$2');
+});
+document.getElementById('cardCep').addEventListener('input', (e) => {
+  const d = onlyDigits(e.target.value, 8);
+  e.target.value = d.length > 5 ? d.slice(0, 5) + '-' + d.slice(5) : d;
+});
+
 document.getElementById('form').addEventListener('submit', async (e) => {
   e.preventDefault();
+  const btn = document.getElementById('submitBtn');
+  btn.disabled = true;
   try {
-    await api('/api/signup', { method: 'POST', body: {
+    const result = await api('/api/signup', { method: 'POST', body: {
       name: document.getElementById('name').value,
       slug: slugInput.value || undefined,
       email: document.getElementById('email').value,
-      whatsapp: document.getElementById('whatsapp').value || undefined,
+      whatsapp: document.getElementById('whatsapp').value,
       password: document.getElementById('password').value,
+      plan: selectedPlan(),
+      card: {
+        number: document.getElementById('cardNumber').value,
+        holder_name: document.getElementById('cardHolder').value,
+        expiry: document.getElementById('cardExpiry').value,
+        cvv: document.getElementById('cardCvv').value,
+        cpf: document.getElementById('cardCpf').value || undefined,
+        postal_code: document.getElementById('cardCep').value || undefined,
+      },
     }});
+    if (result.trial_used) {
+      // já usou o teste grátis: sem novo teste, a primeira cobrança foi agora
+      const notice = document.getElementById('trialUsedNotice');
+      notice.innerHTML = `<strong>Teste grátis já usado</strong><span>${esc(result.message || '')}</span>`
+        + '<a class="btn small" href="/painel">Ir para o painel</a>';
+      notice.style.display = 'flex';
+      document.getElementById('form').style.display = 'none';
+      return;
+    }
     location.href = '/painel';
-  } catch (err) { showError(document.getElementById('error'), err); }
+  } catch (err) {
+    showError(document.getElementById('error'), err);
+    btn.disabled = false;
+  }
 });
 </script>
 </body></html>

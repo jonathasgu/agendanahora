@@ -4,11 +4,16 @@ const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
 const db = require('./src/db');
-const { hashPassword, verifyPassword, createSession, shopFromRequest, destroySession, sessionCookie } = require('./src/auth');
+const {
+  hashPassword, verifyPassword, createSession, shopFromRequest, destroySession, sessionCookie,
+  adminEnabled, verifyAdminPassword, createAdminSession, isAdminRequest,
+  destroyAdminSession, adminCookie,
+} = require('./src/auth');
+const payments = require('./src/payments');
 
 const PORT = process.env.PORT || 3000;
 const PUBLIC = path.join(__dirname, 'public');
-const RESERVED = new Set(['api', 'painel', 'entrar', 'criar-conta', 'sair', 'favicon.ico', 'robots.txt']);
+const RESERVED = new Set(['api', 'painel', 'admin', 'entrar', 'criar-conta', 'sair', 'favicon.ico', 'robots.txt']);
 // Intervalos que o dono pode escolher para a grade de horários de início.
 const SLOT_INTERVALS = [10, 15, 20, 30, 60];
 const slotInterval = (shop) => (SLOT_INTERVALS.includes(shop.slot_interval_min) ? shop.slot_interval_min : 30);
@@ -166,13 +171,334 @@ function validateLogo(value) {
   return { logo: `data:image/${detected};base64,${buf.toString('base64')}` };
 }
 
-// Assinatura: trial de 14 dias; depois precisa estar 'ativo' e dentro do paid_until.
-// A cobrança automática (Mercado Pago/Asaas) entra aqui depois — ver README.
+// Assinatura: teste grátis de 14 dias SOMENTE com cartão de crédito
+// cadastrado (sem cartão, sem teste; nada é cobrado no cadastro). Se a
+// pessoa não cancelar durante o teste, a primeira cobrança cai automática
+// no cartão no fim do teste. Depois da primeira mensalidade paga, ela pode
+// trocar as próximas para cobrança Pix gerada (QR Code + copia e cola a
+// cada vencimento — não é Pix Automático/débito direto). Quem guarda e
+// cobra o cartão é o provedor (Asaas); sem chaves, roda em modo simulado.
+// Ver src/payments.js e o README.
 function subscriptionActive(shop) {
+  const status = effectivePlanStatus(shop);
+  return status === 'trial' || status === 'ativo';
+}
+
+// ---------- plano, cobrança manual e painel do administrador ----------
+const addDaysIso = (isoDate, n) => {
+  const d = new Date(isoDate + 'T12:00:00Z');
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+};
+const daysBetweenIso = (from, to) =>
+  Math.round((new Date(to + 'T12:00:00Z') - new Date(from + 'T12:00:00Z')) / 86400000);
+function nowTimestampShopTz() {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+  }).formatToParts(new Date());
+  const v = Object.fromEntries(parts.map((x) => [x.type, x.value]));
+  return `${v.year}-${v.month}-${v.day} ${v.hour}:${v.minute}:${v.second}`;
+}
+// Status que vale de verdade hoje: 'ativo'/'trial' com a data passada já é
+// 'vencido', mesmo que ninguém tenha mexido no cadastro.
+function effectivePlanStatus(shop) {
   const today = todayInShopTz();
-  if (shop.plan_status === 'trial') return !shop.trial_ends_at || shop.trial_ends_at >= today;
-  if (shop.plan_status === 'ativo') return !shop.paid_until || shop.paid_until >= today;
-  return false;
+  if (shop.plan_status === 'cancelado') return 'cancelado';
+  const vigente = shop.plan_status === 'ativo'
+    ? (!shop.paid_until || shop.paid_until >= today)
+    : shop.plan_status === 'trial'
+      ? (!shop.trial_ends_at || shop.trial_ends_at >= today)
+      : false;
+  if (vigente) return shop.plan_status;
+  // cancelou e o período já acabou: cancelado (não cobra mais nada)
+  return shop.subscription_cancelled_at ? 'cancelado' : 'vencido';
+}
+const planEndsAt = (shop) =>
+  (shop.plan_status === 'ativo' ? shop.paid_until : shop.trial_ends_at) || shop.paid_until || shop.trial_ends_at || null;
+
+// Configurações de cobrança editáveis no /admin (preços e contato de
+// renovação). Sem nada salvo, valem as variáveis de ambiente / padrão da
+// landing (R$ 39,00/mês). Nenhum número de WhatsApp é inventado: sem o
+// contato configurado, o aviso do dono não mostra botão de WhatsApp.
+function billingSettings() {
+  const saved = Object.fromEntries(
+    db.prepare('SELECT key, value FROM app_settings').all().map((r) => [r.key, r.value]));
+  const cents = (value, fallback) => {
+    const n = Number(value);
+    return Number.isInteger(n) && n >= 0 ? n : fallback;
+  };
+  const monthly = cents(saved.price_monthly_cents,
+    cents(process.env.PLAN_PRICE_MONTHLY_CENTS, 3900));
+  const annual = cents(saved.price_annual_cents,
+    cents(process.env.PLAN_PRICE_ANNUAL_CENTS, 35900)); // R$ 359,00/ano
+  const renewWhatsappRaw = saved.renew_whatsapp ?? process.env.RENEW_WHATSAPP ?? '';
+  const renewWhatsapp = normalizeWhatsapp(renewWhatsappRaw);
+  return {
+    price_monthly_cents: monthly,
+    price_annual_cents: annual,
+    renew_whatsapp: renewWhatsapp === undefined ? null : renewWhatsapp,
+    renew_whatsapp_display: formatWhatsapp(renewWhatsapp === undefined ? null : renewWhatsapp),
+    renew_text: (saved.renew_text || '').trim()
+      || 'Regularize na aba Assinatura do painel para reativar sua página.',
+  };
+}
+const brlText = (cents) => 'R$ ' + (cents / 100).toLocaleString('pt-BR', {
+  minimumFractionDigits: 2, maximumFractionDigits: 2,
+});
+// ---------- assinatura: cartão no teste, cobrança automática, Pix depois ----------
+// Planos da assinatura: mensal R$ 39,00 (30 dias) e anual R$ 359,00 (365
+// dias) por padrão, editáveis no /admin. O plano é escolhido no cadastro.
+const BILLING_PLANS = {
+  mensal: { days: 30, label: 'Mensal', priceKey: 'price_monthly_cents' },
+  anual: { days: 365, label: 'Anual', priceKey: 'price_annual_cents' },
+};
+const billingPlan = (shop) => (BILLING_PLANS[shop.billing_plan] ? shop.billing_plan : 'mensal');
+const billingMethod = (shop) => (shop.billing_method === 'pix' ? 'pix' : 'cartao');
+const planPriceCents = (shop) => billingSettings()[BILLING_PLANS[billingPlan(shop)].priceKey];
+const cardLabel = (shop) => (shop.card_last4
+  ? `${shop.card_brand || 'Cartão'} final ${shop.card_last4}` : null);
+// Próxima cobrança: dia seguinte ao fim do teste / do período pago.
+function nextChargeAt(shop) {
+  const status = effectivePlanStatus(shop);
+  if (shop.subscription_cancelled_at) return null;
+  if (status === 'trial' && shop.trial_ends_at) return addDaysIso(shop.trial_ends_at, 1);
+  if (status === 'ativo' && shop.paid_until) return addDaysIso(shop.paid_until, 1);
+  return null;
+}
+function billingInfo(shop) {
+  return {
+    plan: billingPlan(shop),
+    plan_label: BILLING_PLANS[billingPlan(shop)].label,
+    method: billingMethod(shop),
+    card_brand: shop.card_brand || null,
+    card_last4: shop.card_last4 || null,
+    card_holder_name: shop.card_holder_name || null,
+    card_label: cardLabel(shop),
+    cancelled: !!shop.subscription_cancelled_at,
+    first_payment_at: shop.first_payment_at || null,
+    // Pix só depois da primeira mensalidade paga no cartão
+    can_switch_to_pix: !!shop.first_payment_at,
+    next_charge_at: nextChargeAt(shop),
+    next_charge_amount_cents: planPriceCents(shop),
+    simulated: payments.paymentConfig().simulated,
+  };
+}
+
+// Aviso de plano para o painel do dono da barbearia, já no fluxo novo:
+// faixa do teste grátis com o cartão cadastrado, cobrança automática no
+// fim do teste, página pausada quando a cobrança falha/vence.
+function planBanner(shop) {
+  const status = effectivePlanStatus(shop);
+  const endsAt = planEndsAt(shop);
+  const daysLeft = endsAt ? daysBetweenIso(todayInShopTz(), endsAt) : null;
+  const settings = billingSettings();
+  const renewWhatsappUrl = settings.renew_whatsapp
+    ? `https://wa.me/${settings.renew_whatsapp}?text=${encodeURIComponent(
+        `Olá! Sou da ${shop.name} (${shop.slug}) e quero falar da minha assinatura do AgendaNaHora.`)}`
+    : null;
+  const fmt = (iso) => (iso ? iso.split('-').reverse().join('/') : '');
+  const amount = brlText(planPriceCents(shop));
+  const card = cardLabel(shop);
+  let banner = null;
+  if (status === 'trial') {
+    if (shop.subscription_cancelled_at) {
+      banner = {
+        level: 'warn',
+        title: `Assinatura cancelada — teste grátis até ${fmt(endsAt)}`,
+        text: 'Nada será cobrado no seu cartão. Sua página funciona até o fim do teste e depois pausa. '
+          + 'Se mudar de ideia, reative na aba Assinatura.',
+      };
+    } else {
+      banner = {
+        level: daysLeft !== null && daysLeft <= 3 ? 'warn' : 'info',
+        title: daysLeft !== null && daysLeft <= 0 ? 'Seu teste grátis acaba hoje'
+          : `Teste grátis até ${fmt(endsAt)} — faltam ${daysLeft} ${daysLeft === 1 ? 'dia' : 'dias'}`,
+        text: card
+          ? `Nada foi cobrado ainda. Se você não cancelar, a primeira cobrança de ${amount} `
+            + `(${BILLING_PLANS[billingPlan(shop)].label.toLowerCase()}) cai automática no ${card} `
+            + `em ${fmt(addDaysIso(endsAt, 1))}. Cancele quando quiser na aba Assinatura, sem pagar nada.`
+          : 'Cadastre um cartão de crédito na aba Assinatura para a assinatura continuar '
+            + 'depois do teste. Cancele quando quiser, sem pagar nada.',
+      };
+    }
+  } else if (status === 'ativo') {
+    if (shop.subscription_cancelled_at) {
+      banner = {
+        level: 'warn',
+        title: `Assinatura cancelada — ativa até ${fmt(endsAt)}`,
+        text: 'Não haverá nova cobrança. Depois dessa data a página pública pausa. '
+          + 'Se mudar de ideia, reative na aba Assinatura.',
+      };
+    } else if (daysLeft !== null && daysLeft <= 5) {
+      banner = {
+        level: 'warn',
+        title: daysLeft !== null && daysLeft <= 0 ? 'Sua mensalidade vence hoje'
+          : `Sua assinatura renova em ${daysLeft} ${daysLeft === 1 ? 'dia' : 'dias'} (${fmt(addDaysIso(endsAt, 1))})`,
+        text: billingMethod(shop) === 'pix'
+          ? `A cobrança Pix de ${amount} (QR Code + copia e cola) fica na aba Assinatura para você pagar.`
+          : `A cobrança de ${amount} cai automática no ${card || 'cartão cadastrado'}. `
+            + 'Para trocar de cartão ou pagar via Pix, abra a aba Assinatura.',
+      };
+    }
+  } else if (status === 'vencido' || status === 'cancelado') {
+    banner = {
+      level: 'danger',
+      title: status === 'cancelado' ? 'Sua assinatura está cancelada' : 'Sua assinatura venceu',
+      text: 'Sua página pública está pausada e não aceita agendamentos novos. '
+        + (billingMethod(shop) === 'pix' && shop.first_payment_at
+          ? 'Pague a cobrança Pix (QR Code + copia e cola) na aba Assinatura para reativar na hora.'
+          : 'Confira o cartão na aba Assinatura e tente a cobrança de novo para reativar na hora.'),
+    };
+  }
+  if (!banner) return null;
+  return { ...banner, whatsapp_url: renewWhatsappUrl };
+}
+function planInfo(shop) {
+  const endsAt = planEndsAt(shop);
+  const settings = billingSettings();
+  return {
+    effective_status: effectivePlanStatus(shop),
+    ends_at: endsAt,
+    days_left: endsAt ? daysBetweenIso(todayInShopTz(), endsAt) : null,
+    price_monthly_cents: settings.price_monthly_cents,
+    price_annual_cents: settings.price_annual_cents,
+    billing: billingInfo(shop),
+    banner: planBanner(shop),
+  };
+}
+
+// Motor de cobrança: roda ao abrir o painel/página pública e de hora em
+// hora. Fim do teste sem cancelar → cobra o cartão. Mensalidade vencida no
+// cartão → cobra o cartão. No Pix (só depois da 1ª paga) → gera a cobrança
+// Pix do ciclo e marca como vencida a que passar do vencimento sem pagar.
+const billingInFlight = new Set();
+function recordChargePayment(shop, charge, paidUntilAfter) {
+  db.prepare(
+    `INSERT INTO payments (shop_id, shop_name, shop_slug, kind, days, amount_cents, note, paid_until_after, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run(shop.id, shop.name, shop.slug, charge.plan, BILLING_PLANS[charge.plan].days,
+        charge.amount_cents,
+        charge.kind === 'pix' ? 'Cobrança Pix paga' : 'Cartão de crédito (automático)',
+        paidUntilAfter, nowTimestampShopTz());
+}
+// Pagamento confirmado (cartão aprovado ou Pix pago via webhook): ativa a
+// assinatura pelo período do plano, sem perder dias de quem paga no prazo.
+function applyPaidCharge(shop, charge) {
+  const today = todayInShopTz();
+  const currentEnd = planEndsAt(shop);
+  // base = fim do período anterior quando a cobrança é no prazo; se pagou
+  // muito atrasado, o período novo começa hoje.
+  const base = currentEnd && currentEnd > addDaysIso(today, -7) ? currentEnd : today;
+  const paidUntil = addDaysIso(base, BILLING_PLANS[charge.plan].days);
+  db.prepare(
+    `UPDATE shops SET plan_status = 'ativo', paid_until = ?,
+       first_payment_at = COALESCE(first_payment_at, ?) WHERE id = ?`
+  ).run(paidUntil, nowTimestampShopTz(), shop.id);
+  db.prepare("UPDATE charges SET status = 'pago', paid_at = ? WHERE id = ?")
+    .run(nowTimestampShopTz(), charge.id);
+  recordChargePayment(shop, charge, paidUntil);
+  return paidUntil;
+}
+async function attemptCardCharge(shop) {
+  const plan = billingPlan(shop);
+  const amount = planPriceCents(shop);
+  const dueDate = nextChargeAt(shop) || todayInShopTz();
+  const info = db.prepare(
+    `INSERT INTO charges (shop_id, kind, plan, amount_cents, status, due_date, created_at)
+     VALUES (?, 'cartao', ?, ?, 'pendente', ?, ?)`
+  ).run(shop.id, plan, amount, dueDate, nowTimestampShopTz());
+  const charge = db.prepare('SELECT * FROM charges WHERE id = ?').get(info.lastInsertRowid);
+  if (!shop.card_token) {
+    db.prepare("UPDATE charges SET status = 'recusado', detail = ? WHERE id = ?")
+      .run('Sem cartão cadastrado para cobrar.', charge.id);
+    db.prepare("UPDATE shops SET plan_status = 'vencido' WHERE id = ?").run(shop.id);
+    return { ...charge, status: 'recusado' };
+  }
+  const result = await payments.chargeCard(shop, {
+    amountCents: amount,
+    dueDate,
+    description: `AgendaNaHora — assinatura ${BILLING_PLANS[plan].label.toLowerCase()} (${shop.slug})`,
+  });
+  db.prepare('UPDATE charges SET status = ?, provider_charge_id = ?, detail = ? WHERE id = ?')
+    .run(result.status, result.provider_charge_id, result.detail || null, charge.id);
+  const updated = { ...charge, status: result.status, provider_charge_id: result.provider_charge_id };
+  if (result.status === 'pago') applyPaidCharge(shop, updated);
+  else if (result.status === 'recusado')
+    db.prepare("UPDATE shops SET plan_status = 'vencido' WHERE id = ?").run(shop.id);
+  return updated;
+}
+async function generatePixCharge(shop) {
+  const plan = billingPlan(shop);
+  const amount = planPriceCents(shop);
+  // vencimento = dia seguinte ao fim do período pago; se já atrasou, dá
+  // até amanhã para pagar a nova cobrança gerada
+  const cycleDue = shop.paid_until ? addDaysIso(shop.paid_until, 1) : todayInShopTz();
+  const tomorrow = addDaysIso(todayInShopTz(), 1);
+  const dueDate = cycleDue > tomorrow ? cycleDue : tomorrow;
+  const result = await payments.createPixCharge(shop, {
+    amountCents: amount,
+    dueDate,
+    description: `AgendaNaHora — assinatura ${BILLING_PLANS[plan].label.toLowerCase()} (${shop.slug})`,
+  });
+  const info = db.prepare(
+    `INSERT INTO charges (shop_id, kind, plan, amount_cents, status, provider_charge_id,
+       pix_payload, pix_qr_image, due_date, detail, created_at)
+     VALUES (?, 'pix', ?, ?, 'pendente', ?, ?, ?, ?, ?, ?)`
+  ).run(shop.id, plan, amount, result.provider_charge_id, result.pix_payload,
+        result.pix_qr_image, dueDate,
+        result.simulated ? 'Cobrança Pix de simulação (sem pagamento real).' : null,
+        nowTimestampShopTz());
+  return db.prepare('SELECT * FROM charges WHERE id = ?').get(info.lastInsertRowid);
+}
+async function processBilling(shop) {
+  if (!shop || billingInFlight.has(shop.id)) return shop;
+  billingInFlight.add(shop.id);
+  try {
+    const today = todayInShopTz();
+    const fresh = db.prepare('SELECT * FROM shops WHERE id = ?').get(shop.id) || shop;
+    // cobrança Pix pendente que passou do vencimento sem pagar: vencida
+    db.prepare(
+      "UPDATE charges SET status = 'vencido' WHERE shop_id = ? AND kind = 'pix' AND status = 'pendente' AND due_date < ?"
+    ).run(fresh.id, today);
+    if (fresh.subscription_cancelled_at) {
+      const endsAt = planEndsAt(fresh);
+      if (endsAt && endsAt < today && fresh.plan_status !== 'cancelado')
+        db.prepare("UPDATE shops SET plan_status = 'cancelado' WHERE id = ?").run(fresh.id);
+      return db.prepare('SELECT * FROM shops WHERE id = ?').get(fresh.id);
+    }
+    const trialEnded = fresh.plan_status === 'trial'
+      && fresh.trial_ends_at && fresh.trial_ends_at < today;
+    const renewalDue = fresh.plan_status === 'ativo'
+      && fresh.paid_until && fresh.paid_until < today;
+    if (trialEnded || (renewalDue && billingMethod(fresh) === 'cartao')) {
+      await attemptCardCharge(fresh);
+    } else if (fresh.plan_status === 'ativo' && billingMethod(fresh) === 'pix'
+        && fresh.paid_until && fresh.paid_until <= today) {
+      // chegou o dia: gera a cobrança Pix do ciclo (se ainda não houver uma
+      // pendente para ele). Venceu sem pagar, a página pausa sozinha porque
+      // o paid_until já passou; gerar outra é pelo botão na aba Assinatura.
+      const pending = db.prepare(
+        "SELECT id FROM charges WHERE shop_id = ? AND kind = 'pix' AND status = 'pendente' AND due_date > ?"
+      ).get(fresh.id, fresh.paid_until);
+      const alreadyBilled = db.prepare(
+        "SELECT id FROM charges WHERE shop_id = ? AND kind = 'pix' AND due_date = ?"
+      ).get(fresh.id, addDaysIso(fresh.paid_until, 1));
+      if (!pending && !alreadyBilled) await generatePixCharge(fresh);
+    }
+    return db.prepare('SELECT * FROM shops WHERE id = ?').get(fresh.id);
+  } catch (err) {
+    console.error('Erro no motor de cobrança:', err.message);
+    return shop;
+  } finally {
+    billingInFlight.delete(shop.id);
+  }
+}
+async function processBillingAll() {
+  const shops = db.prepare(
+    "SELECT * FROM shops WHERE plan_status IN ('trial', 'ativo')"
+  ).all();
+  for (const shop of shops) await processBilling(shop);
 }
 
 function seedShopDefaults(shopId) {
@@ -235,6 +561,8 @@ const freeSlots = (shop, professionalId, durationMin, date, excludeAppointmentId
     .grid.filter((g) => g.available).map((g) => g.time);
 
 // ---------- rotas ----------
+// Tentativas de login do administrador por endereço (proteção força bruta).
+const adminLoginAttempts = new Map();
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, `http://${req.headers.host}`);
   const p = url.pathname;
@@ -247,27 +575,381 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'GET' && p === '/criar-conta') return sendFile(res, 'criar-conta.html');
     if (req.method === 'GET' && p === '/entrar') return sendFile(res, 'entrar.html');
     if (req.method === 'GET' && p === '/painel') return sendFile(res, 'painel.html');
+    if (req.method === 'GET' && p === '/admin') return sendFile(res, 'admin.html');
+
+    // ----- API do administrador (dono do SaaS, rota /admin) -----
+    // Senha só via variável de ambiente ADMIN_PASSWORD. Sem ela, o painel
+    // fica desabilitado (503) com a instrução de como ativar.
+    if (p.startsWith('/api/admin')) {
+      const disabled = () => sendJson(res, 503, {
+        error: 'Painel do administrador desabilitado: defina a variável de ambiente '
+          + 'ADMIN_PASSWORD (senha com pelo menos 8 caracteres) no servidor e reinicie. '
+          + 'No Railway: projeto → serviço → Variables → New Variable.',
+        admin_disabled: true,
+      });
+      if (!adminEnabled()) return disabled();
+
+      if (req.method === 'POST' && p === '/api/admin/login') {
+        // proteção básica contra força bruta: 5 senhas erradas travam o
+        // endereço por 5 minutos, e cada erro responde com atraso.
+        const ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '')
+          .split(',')[0].trim();
+        const now = Date.now();
+        const attempt = adminLoginAttempts.get(ip) || { fails: 0, lockedUntil: 0 };
+        if (attempt.lockedUntil > now)
+          return sendJson(res, 429, {
+            error: 'Muitas tentativas erradas. Aguarde alguns minutos e tente de novo.',
+          });
+        const { password } = await readBody(req);
+        if (!verifyAdminPassword(password)) {
+          attempt.fails += 1;
+          if (attempt.fails >= 5) { attempt.lockedUntil = now + 5 * 60 * 1000; attempt.fails = 0; }
+          adminLoginAttempts.set(ip, attempt);
+          await new Promise((r) => setTimeout(r, 500));
+          return sendJson(res, 401, { error: 'Senha do administrador incorreta.' });
+        }
+        adminLoginAttempts.delete(ip);
+        const token = createAdminSession();
+        return sendJson(res, 200, { ok: true }, { 'Set-Cookie': adminCookie(token) });
+      }
+      if (req.method === 'POST' && p === '/api/admin/logout') {
+        destroyAdminSession(req);
+        return sendJson(res, 200, { ok: true }, { 'Set-Cookie': 'mh_admin=; HttpOnly; Path=/; Max-Age=0' });
+      }
+      if (!isAdminRequest(req))
+        return sendJson(res, 401, { error: 'Faça login como administrador para continuar.' });
+
+      if (req.method === 'GET' && p === '/api/admin/overview') {
+        const today = todayInShopTz();
+        const monthStart = today.slice(0, 7) + '-01';
+        const shops = db.prepare('SELECT * FROM shops ORDER BY created_at DESC, id DESC').all();
+        const apptCount = db.prepare(
+          `SELECT COUNT(*) AS total,
+                  SUM(CASE WHEN date >= ? THEN 1 ELSE 0 END) AS month
+           FROM appointments WHERE shop_id = ? AND status != 'cancelado'`);
+        const list = shops.map((shop) => {
+          const counts = apptCount.get(monthStart, shop.id);
+          const endsAt = planEndsAt(shop);
+          return {
+            id: shop.id, name: shop.name, slug: shop.slug, email: shop.email,
+            owner_whatsapp: shop.owner_phone || shop.whatsapp || null,
+            owner_whatsapp_display: formatWhatsapp(shop.owner_phone || shop.whatsapp),
+            owner_whatsapp_url: (shop.owner_phone || shop.whatsapp)
+              ? `https://wa.me/${shop.owner_phone || shop.whatsapp}` : null,
+            whatsapp: shop.whatsapp || null,
+            whatsapp_display: formatWhatsapp(shop.whatsapp),
+            whatsapp_url: whatsappUrl(shop),
+            created_at: shop.created_at,
+            plan_status: shop.plan_status,
+            effective_status: effectivePlanStatus(shop),
+            trial_ends_at: shop.trial_ends_at, paid_until: shop.paid_until,
+            ends_at: endsAt,
+            days_left: endsAt ? daysBetweenIso(today, endsAt) : null,
+            billing_plan: billingPlan(shop), billing_method: billingMethod(shop),
+            card_label: cardLabel(shop),
+            subscription_cancelled: !!shop.subscription_cancelled_at,
+            first_payment_at: shop.first_payment_at || null,
+            appointments_total: counts.total || 0,
+            appointments_month: counts.month || 0,
+          };
+        });
+        const settings = billingSettings();
+        const byStatus = (s) => list.filter((x) => x.effective_status === s).length;
+        const receivedMonth = db.prepare(
+          `SELECT COALESCE(SUM(amount_cents), 0) AS total FROM payments
+           WHERE amount_cents IS NOT NULL AND substr(created_at, 1, 7) = ?`
+        ).get(today.slice(0, 7)).total;
+        const receivedTotal = db.prepare(
+          'SELECT COALESCE(SUM(amount_cents), 0) AS total FROM payments WHERE amount_cents IS NOT NULL'
+        ).get().total;
+        return sendJson(res, 200, {
+          summary: {
+            total_shops: list.length,
+            trial: byStatus('trial'),
+            active: byStatus('ativo'),
+            overdue: byStatus('vencido'),
+            cancelled: byStatus('cancelado'),
+            monthly_revenue_estimate_cents: byStatus('ativo') * settings.price_monthly_cents,
+            received_month_cents: receivedMonth,
+            received_total_cents: receivedTotal,
+          },
+          settings,
+          shops: list,
+          payments: db.prepare('SELECT * FROM payments ORDER BY id DESC LIMIT 50').all(),
+        });
+      }
+
+      if (req.method === 'PUT' && p === '/api/admin/settings') {
+        const b = await readBody(req);
+        const save = db.prepare(
+          `INSERT INTO app_settings (key, value) VALUES (?, ?)
+           ON CONFLICT(key) DO UPDATE SET value = excluded.value`);
+        for (const key of ['price_monthly_cents', 'price_annual_cents']) {
+          if (key in b) {
+            const n = Number(b[key]);
+            if (!Number.isInteger(n) || n < 0 || n > 100000000)
+              return sendJson(res, 400, { error: 'Preço inválido.' });
+            save.run(key, String(n));
+          }
+        }
+        if ('renew_whatsapp' in b) {
+          const normalized = normalizeWhatsapp(b.renew_whatsapp);
+          if (normalized === undefined)
+            return sendJson(res, 400, { error: 'WhatsApp de renovação inválido. Informe o número com DDD, ex.: 62 99999-1234.' });
+          save.run('renew_whatsapp', normalized || '');
+        }
+        if ('renew_text' in b) {
+          const text = String(b.renew_text || '').trim();
+          if (text.length > 300)
+            return sendJson(res, 400, { error: 'Texto de renovação muito longo (máximo 300 caracteres).' });
+          save.run('renew_text', text);
+        }
+        return sendJson(res, 200, { ok: true, settings: billingSettings() });
+      }
+
+      const supportMatch = p.match(/^\/api\/admin\/shops\/(\d+)\/support$/);
+      if (req.method === 'POST' && supportMatch) {
+        // Abre o painel da barbearia como suporte, SOMENTE LEITURA: a sessão
+        // de suporte é curta e o servidor recusa qualquer alteração nela.
+        const shop = db.prepare('SELECT * FROM shops WHERE id = ?').get(supportMatch[1]);
+        if (!shop) return sendJson(res, 404, { error: 'Barbearia não encontrada.' });
+        const token = createSession(shop.id, { hours: 2, support: true });
+        return sendJson(res, 200, { ok: true, redirect: '/painel' },
+          { 'Set-Cookie': sessionCookie(token, 2 * 3600) });
+      }
+
+      const actionMatch = p.match(/^\/api\/admin\/shops\/(\d+)\/action$/);
+      if (req.method === 'POST' && actionMatch) {
+        const shop = db.prepare('SELECT * FROM shops WHERE id = ?').get(actionMatch[1]);
+        if (!shop) return sendJson(res, 404, { error: 'Barbearia não encontrada.' });
+        const b = await readBody(req);
+        const action = String(b.action || '');
+        const note = b.note ? String(b.note).trim().slice(0, 200) : null;
+        const today = todayInShopTz();
+        const settings = billingSettings();
+        const record = (kind, days, amountCents, paidUntilAfter) => db.prepare(
+          `INSERT INTO payments (shop_id, shop_name, shop_slug, kind, days, amount_cents, note, paid_until_after, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        ).run(shop.id, shop.name, shop.slug, kind, days, amountCents, note, paidUntilAfter, nowTimestampShopTz());
+        const amountOr = (fallback) => {
+          if (b.amount_cents === undefined || b.amount_cents === null || b.amount_cents === '')
+            return fallback;
+          const n = Number(b.amount_cents);
+          return Number.isInteger(n) && n >= 0 && n <= 100000000 ? n : undefined;
+        };
+
+        if (action === 'ativar_30' || action === 'ativar_365') {
+          const days = action === 'ativar_30' ? 30 : 365;
+          const amount = amountOr(days === 30 ? settings.price_monthly_cents : settings.price_annual_cents);
+          if (amount === undefined)
+            return sendJson(res, 400, { error: 'Valor recebido inválido.' });
+          // soma a partir de hoje ou do vencimento atual, o que for maior:
+          // quem paga adiantado (ou ainda no teste) não perde dias.
+          const currentEnd = planEndsAt(shop);
+          const base = currentEnd && currentEnd > today ? currentEnd : today;
+          const paidUntil = addDaysIso(base, days);
+          db.prepare("UPDATE shops SET plan_status = 'ativo', paid_until = ? WHERE id = ?")
+            .run(paidUntil, shop.id);
+          record(days === 30 ? 'mensal' : 'anual', days, amount, paidUntil);
+          return sendJson(res, 200, { ok: true, plan_status: 'ativo', paid_until: paidUntil });
+        }
+        if (action === 'estender_teste_7' || action === 'estender_teste_14') {
+          if (effectivePlanStatus(shop) === 'ativo')
+            return sendJson(res, 400, {
+              error: 'Esta barbearia já está com o plano ativo. Para dar mais tempo, use "Ativar 30 dias".',
+            });
+          const days = action === 'estender_teste_7' ? 7 : 14;
+          const base = shop.trial_ends_at && shop.trial_ends_at > today ? shop.trial_ends_at : today;
+          const trialEnds = addDaysIso(base, days);
+          db.prepare("UPDATE shops SET plan_status = 'trial', trial_ends_at = ? WHERE id = ?")
+            .run(trialEnds, shop.id);
+          record('teste', days, 0, trialEnds);
+          return sendJson(res, 200, { ok: true, plan_status: 'trial', trial_ends_at: trialEnds });
+        }
+        if (action === 'marcar_vencido' || action === 'cancelar') {
+          const status = action === 'cancelar' ? 'cancelado' : 'vencido';
+          db.prepare('UPDATE shops SET plan_status = ? WHERE id = ?').run(status, shop.id);
+          record('ajuste', 0, null, planEndsAt(shop));
+          return sendJson(res, 200, { ok: true, plan_status: status });
+        }
+        if (action === 'reativar') {
+          let status = null;
+          if (shop.paid_until && shop.paid_until >= today) status = 'ativo';
+          else if (shop.trial_ends_at && shop.trial_ends_at >= today) status = 'trial';
+          if (!status)
+            return sendJson(res, 400, {
+              error: 'Não há período vigente para reativar. Ative um plano (30/365 dias) ou estenda o teste.',
+            });
+          db.prepare('UPDATE shops SET plan_status = ? WHERE id = ?').run(status, shop.id);
+          record('ajuste', 0, null, planEndsAt(shop));
+          return sendJson(res, 200, { ok: true, plan_status: status });
+        }
+        if (action === 'excluir') {
+          if (String(b.confirm_name || '').trim() !== shop.name)
+            return sendJson(res, 400, {
+              error: 'Para excluir de vez, digite o nome exato da barbearia.',
+            });
+          db.exec('BEGIN');
+          try {
+            // histórico de pagamentos fica, sem o vínculo com a conta excluída
+            db.prepare('UPDATE payments SET shop_id = NULL WHERE shop_id = ?').run(shop.id);
+            db.prepare(
+              `DELETE FROM appointment_services WHERE appointment_id IN
+               (SELECT id FROM appointments WHERE shop_id = ?)`).run(shop.id);
+            for (const table of ['charges', 'appointments', 'blocks', 'sessions', 'working_hours', 'professionals', 'services'])
+              db.prepare(`DELETE FROM ${table} WHERE shop_id = ?`).run(shop.id);
+            db.prepare('DELETE FROM shops WHERE id = ?').run(shop.id);
+            db.exec('COMMIT');
+          } catch (err) { db.exec('ROLLBACK'); throw err; }
+          return sendJson(res, 200, { ok: true, deleted: true });
+        }
+        return sendJson(res, 400, { error: 'Ação desconhecida.' });
+      }
+      return sendJson(res, 404, { error: 'Rota não encontrada.' });
+    }
+
+    // ----- cobrança da assinatura: configuração pública e webhook -----
+    if (req.method === 'GET' && p === '/api/billing/config') {
+      const settings = billingSettings();
+      return sendJson(res, 200, {
+        ...payments.paymentConfig(),
+        price_monthly_cents: settings.price_monthly_cents,
+        price_annual_cents: settings.price_annual_cents,
+        trial_days: 14,
+      });
+    }
+    // O provedor avisa aqui quando a cobrança Pix é paga (ou o cartão é
+    // confirmado/recusado). No modo simulado, este é o endpoint de simulação:
+    // POST { provider_charge_id, status: 'pago' } confirma um Pix de teste.
+    if (req.method === 'POST' && p === '/api/webhooks/pagamento') {
+      if (!payments.verifyWebhook(req))
+        return sendJson(res, 401, { error: 'Webhook não autorizado.' });
+      const event = payments.parseWebhookEvent(await readBody(req));
+      if (!event) return sendJson(res, 200, { ok: true, ignored: true });
+      const charge = db.prepare('SELECT * FROM charges WHERE provider_charge_id = ?')
+        .get(event.provider_charge_id);
+      if (!charge) return sendJson(res, 200, { ok: true, ignored: true });
+      if (charge.status === 'pago') return sendJson(res, 200, { ok: true, already_paid: true });
+      const shop = db.prepare('SELECT * FROM shops WHERE id = ?').get(charge.shop_id);
+      if (!shop) return sendJson(res, 200, { ok: true, ignored: true });
+      if (event.status === 'pago') {
+        const paidUntil = applyPaidCharge(shop, charge);
+        return sendJson(res, 200, { ok: true, paid_until: paidUntil });
+      }
+      db.prepare('UPDATE charges SET status = ? WHERE id = ?').run(event.status, charge.id);
+      if (event.status === 'recusado' && charge.kind === 'cartao')
+        db.prepare("UPDATE shops SET plan_status = 'vencido' WHERE id = ?").run(shop.id);
+      return sendJson(res, 200, { ok: true });
+    }
 
     // ----- API pública -----
     if (req.method === 'POST' && p === '/api/signup') {
-      const { name, email, password, slug, whatsapp } = await readBody(req);
+      const b = await readBody(req);
+      const { name, email, password, slug, whatsapp, owner_phone, telefone } = b;
       if (!name || !email || !password || password.length < 6)
         return sendJson(res, 400, { error: 'Preencha nome, e-mail e uma senha com pelo menos 6 caracteres.' });
+      const cleanEmail = String(email).trim().toLowerCase();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail))
+        return sendJson(res, 400, { error: 'Informe um e-mail válido.' });
+      // WhatsApp do dono é obrigatório: é a chave anti-cadastro-duplicado,
+      // junto do e-mail. Separado do WhatsApp de apresentação da barbearia
+      // (começa igual, mas o dono pode trocar o de apresentação no painel).
+      const ownerPhone = normalizeWhatsapp(owner_phone ?? telefone ?? whatsapp);
+      if (!ownerPhone)
+        return sendJson(res, 400, {
+          error: 'Informe seu WhatsApp com DDD, ex.: 62 99999-1234. É uma conta por e-mail e telefone.',
+        });
       const finalSlug = slugify(slug || name);
       if (!finalSlug || RESERVED.has(finalSlug)) return sendJson(res, 400, { error: 'Endereço inválido, escolha outro.' });
       if (db.prepare('SELECT id FROM shops WHERE slug = ?').get(finalSlug))
         return sendJson(res, 409, { error: `O endereço agendanahora.online/${finalSlug} já está em uso.` });
-      if (db.prepare('SELECT id FROM shops WHERE email = ?').get(email.toLowerCase()))
-        return sendJson(res, 409, { error: 'Já existe uma conta com esse e-mail.' });
-      const trialEnds = new Date(Date.now() + 14 * 24 * 3600 * 1000).toLocaleDateString('en-CA', { timeZone: TZ });
-      const shopWhatsapp = normalizeWhatsapp(whatsapp);
-      const info = db.prepare(
-        'INSERT INTO shops (name, slug, email, password_hash, plan_status, trial_ends_at, whatsapp) VALUES (?, ?, ?, ?, ?, ?, ?)'
-      ).run(name, finalSlug, email.toLowerCase(), hashPassword(password), 'trial', trialEnds,
-            shopWhatsapp === undefined ? null : shopWhatsapp);
+      // Conta já existente: não cria outra — orienta entrar e renovar.
+      if (db.prepare('SELECT id FROM shops WHERE email = ?').get(cleanEmail))
+        return sendJson(res, 409, {
+          error: 'Este e-mail já está cadastrado. Entre na sua conta e renove o plano para continuar.',
+        });
+      const phoneTaken = db.prepare(
+        `SELECT id FROM shops
+         WHERE owner_phone = ? OR (owner_phone IS NULL AND whatsapp = ?)`
+      ).get(ownerPhone, ownerPhone);
+      if (phoneTaken)
+        return sendJson(res, 409, {
+          error: 'Este telefone já está cadastrado. Entre na sua conta e renove o plano para continuar.',
+        });
+      // Plano escolhido no cadastro: mensal (R$ 39) ou anual (R$ 359).
+      const plan = b.plan === undefined || b.plan === '' ? 'mensal' : String(b.plan).toLowerCase();
+      if (!BILLING_PLANS[plan])
+        return sendJson(res, 400, { error: 'Plano inválido. Escolha mensal ou anual.' });
+      // Teste grátis de 14 dias SOMENTE com cartão de crédito cadastrado:
+      // sem cartão, sem teste. Nada é cobrado no cadastro (R$ 0 hoje); a
+      // primeira cobrança só cai no fim do teste, se a pessoa não cancelar.
+      const checked = payments.validateCard(b.card, todayInShopTz());
+      if (checked.error) return sendJson(res, 400, { error: checked.error });
+      // Tokeniza no provedor ANTES de criar a conta: se o cartão for
+      // recusado no cadastro, nenhuma conta é criada. Só guardamos token,
+      // bandeira e final mascarado — nunca o número do cartão.
+      let registered;
+      try {
+        registered = await payments.registerCard({
+          name, slug: finalSlug, email: cleanEmail,
+          owner_phone: ownerPhone, whatsapp: ownerPhone,
+          _remote_ip: String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '')
+            .split(',')[0].trim() || undefined,
+        }, checked.card);
+      } catch (err) {
+        return sendJson(res, 502, {
+          error: `Não foi possível cadastrar o cartão: ${err.message} Confira os dados ou tente outro cartão.`,
+        });
+      }
+      // Teste grátis é uma vez por e-mail/telefone, para sempre: o registro
+      // (só hash) sobrevive à exclusão/cancelamento da conta. Quem já usou
+      // não ganha outro teste: a primeira cobrança cai já no cadastro.
+      const trial = db.trialAlreadyUsed(cleanEmail, ownerPhone);
+      const today = todayInShopTz();
+      const planStatus = trial.used ? 'vencido' : 'trial';
+      const trialEnds = trial.used ? addDaysIso(today, -1) : addDaysIso(today, 14);
+      let info;
+      try {
+        info = db.prepare(
+          `INSERT INTO shops (name, slug, email, password_hash, plan_status, trial_ends_at,
+             whatsapp, owner_phone, billing_plan, billing_method, card_token, card_brand,
+             card_last4, card_holder_name, provider_customer_id)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'cartao', ?, ?, ?, ?, ?)`
+        ).run(name, finalSlug, cleanEmail, hashPassword(password), planStatus, trialEnds,
+              ownerPhone, ownerPhone, plan, registered.card_token, registered.card_brand,
+              registered.card_last4, registered.card_holder_name, registered.provider_customer_id);
+      } catch (err) {
+        // corrida entre a checagem e o índice único do banco
+        if (/owner_phone/.test(err.message))
+          return sendJson(res, 409, {
+            error: 'Este telefone já está cadastrado. Entre na sua conta e renove o plano para continuar.',
+          });
+        if (/email/.test(err.message))
+          return sendJson(res, 409, {
+            error: 'Este e-mail já está cadastrado. Entre na sua conta e renove o plano para continuar.',
+          });
+        throw err;
+      }
+      db.registerTrialUse(cleanEmail, ownerPhone);
       seedShopDefaults(info.lastInsertRowid);
-      const token = createSession(info.lastInsertRowid);
-      return sendJson(res, 201, { ok: true, slug: finalSlug }, { 'Set-Cookie': sessionCookie(token) });
+      let shop = db.prepare('SELECT * FROM shops WHERE id = ?').get(info.lastInsertRowid);
+      let message = null;
+      if (trial.used) {
+        // já usou o teste: sem novo teste, a primeira cobrança é agora
+        const charge = await attemptCardCharge(shop);
+        shop = db.prepare('SELECT * FROM shops WHERE id = ?').get(shop.id);
+        message = `${trial.byEmail ? 'Este e-mail' : 'Este telefone'} já usou o teste grátis. `
+          + (charge.status === 'pago'
+            ? 'Sua assinatura foi ativada com a primeira cobrança no cartão cadastrado.'
+            : 'Sua conta foi criada sem teste e a cobrança no cartão foi recusada: '
+              + 'troque o cartão na aba Assinatura para ativar.');
+      }
+      const token = createSession(shop.id);
+      return sendJson(res, 201, {
+        ok: true, slug: finalSlug, plan_status: shop.plan_status, trial_used: trial.used,
+        message,
+        billing: billingInfo(shop),
+      }, { 'Set-Cookie': sessionCookie(token) });
     }
 
     if (req.method === 'POST' && p === '/api/login') {
@@ -287,7 +969,8 @@ const server = http.createServer(async (req, res) => {
     // dados públicos de uma barbearia + horários livres
     const shopMatch = p.match(/^\/api\/shop\/([a-z0-9-]+)(\/slots|\/book)?$/);
     if (shopMatch) {
-      const shop = db.prepare('SELECT * FROM shops WHERE slug = ?').get(shopMatch[1]);
+      let shop = db.prepare('SELECT * FROM shops WHERE slug = ?').get(shopMatch[1]);
+      if (shop) shop = await processBilling(shop);
       if (!shop) return sendJson(res, 404, { error: 'Barbearia não encontrada.' });
       if (req.method === 'GET' && !shopMatch[2]) {
         return sendJson(res, 200, {
@@ -372,8 +1055,21 @@ const server = http.createServer(async (req, res) => {
 
     // ----- API do dono (exige login) -----
     if (p.startsWith('/api/painel')) {
-      const shop = shopFromRequest(req);
+      let shop = shopFromRequest(req);
       if (!shop) return sendJson(res, 401, { error: 'Faça login para continuar.' });
+      // fim do teste / mensalidade vencida: cobra o cartão ou gera a
+      // cobrança Pix antes de responder (o intervalo de hora em hora cobre
+      // quem não abre o painel; ver processBillingAll no fim do arquivo)
+      if (req.method === 'GET') {
+        const support = shop._support;
+        shop = await processBilling(shop);
+        shop._support = support;
+      }
+      // sessão de suporte do administrador: só leitura, nenhuma alteração
+      if (shop._support && req.method !== 'GET')
+        return sendJson(res, 403, {
+          error: 'Modo suporte: somente leitura. Nenhuma alteração é salva nesta sessão.',
+        });
 
       if (req.method === 'GET' && p === '/api/painel/me') {
         return sendJson(res, 200, {
@@ -381,6 +1077,8 @@ const server = http.createServer(async (req, res) => {
           plan: shop.plan, plan_status: shop.plan_status,
           trial_ends_at: shop.trial_ends_at, paid_until: shop.paid_until,
           subscription_active: subscriptionActive(shop),
+          support: !!shop._support,
+          plan_info: planInfo(shop),
           ...shopProfile(shop),
           slot_interval_min: slotInterval(shop),
           payment_methods: paymentMethods(shop),
@@ -594,6 +1292,153 @@ const server = http.createServer(async (req, res) => {
         const updated = db.prepare('SELECT * FROM shops WHERE id = ?').get(shop.id);
         return sendJson(res, 200, { ok: true, ...shopProfile(updated) });
       }
+      // ----- aba Assinatura: plano, cartão, cobrança Pix, cancelar -----
+      if (req.method === 'GET' && p === '/api/painel/assinatura') {
+        const charges = db.prepare(
+          'SELECT * FROM charges WHERE shop_id = ? ORDER BY id DESC LIMIT 24'
+        ).all(shop.id);
+        return sendJson(res, 200, {
+          plan_status: shop.plan_status,
+          effective_status: effectivePlanStatus(shop),
+          trial_ends_at: shop.trial_ends_at,
+          paid_until: shop.paid_until,
+          plan_info: planInfo(shop),
+          billing: billingInfo(shop),
+          pending_pix: charges.find((c) => c.kind === 'pix' && c.status === 'pendente') || null,
+          charges,
+        });
+      }
+      if (req.method === 'POST' && p === '/api/painel/assinatura/trocar-cartao') {
+        const b = await readBody(req);
+        const checked = payments.validateCard(b.card, todayInShopTz());
+        if (checked.error) return sendJson(res, 400, { error: checked.error });
+        let registered;
+        try {
+          registered = await payments.registerCard({
+            ...shop,
+            _remote_ip: String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '')
+              .split(',')[0].trim() || undefined,
+          }, checked.card);
+        } catch (err) {
+          return sendJson(res, 502, {
+            error: `Não foi possível cadastrar o cartão: ${err.message} Confira os dados ou tente outro cartão.`,
+          });
+        }
+        db.prepare(
+          `UPDATE shops SET card_token = ?, card_brand = ?, card_last4 = ?,
+             card_holder_name = ?, provider_customer_id = ? WHERE id = ?`
+        ).run(registered.card_token, registered.card_brand, registered.card_last4,
+              registered.card_holder_name, registered.provider_customer_id, shop.id);
+        shop = db.prepare('SELECT * FROM shops WHERE id = ?').get(shop.id);
+        // assinatura vencida pagando no cartão: já tenta cobrar com o novo
+        let charge = null;
+        if (effectivePlanStatus(shop) === 'vencido' && billingMethod(shop) === 'cartao'
+            && !shop.subscription_cancelled_at) {
+          charge = await attemptCardCharge(shop);
+          shop = db.prepare('SELECT * FROM shops WHERE id = ?').get(shop.id);
+        }
+        return sendJson(res, 200, {
+          ok: true, billing: billingInfo(shop),
+          effective_status: effectivePlanStatus(shop), paid_until: shop.paid_until,
+          charge_status: charge ? charge.status : null,
+        });
+      }
+      if (req.method === 'POST' && p === '/api/painel/assinatura/plano') {
+        // trocar mensal <-> anual na aba Assinatura: vale para a próxima
+        // cobrança (no teste, para a primeira); sem cobrança na hora
+        const { plan } = await readBody(req);
+        if (!BILLING_PLANS[plan])
+          return sendJson(res, 400, { error: 'Plano inválido. Escolha mensal ou anual.' });
+        db.prepare('UPDATE shops SET billing_plan = ? WHERE id = ?').run(plan, shop.id);
+        shop = db.prepare('SELECT * FROM shops WHERE id = ?').get(shop.id);
+        return sendJson(res, 200, { ok: true, billing: billingInfo(shop) });
+      }
+      if (req.method === 'POST' && p === '/api/painel/assinatura/metodo') {
+        const { method } = await readBody(req);
+        if (!['cartao', 'pix'].includes(method))
+          return sendJson(res, 400, { error: 'Forma de pagamento inválida: escolha cartão ou Pix.' });
+        if (method === 'pix' && !shop.first_payment_at)
+          return sendJson(res, 400, {
+            error: 'O Pix fica disponível depois da primeira mensalidade paga no cartão. '
+              + 'O teste grátis e a primeira cobrança são só no cartão de crédito.',
+          });
+        db.prepare('UPDATE shops SET billing_method = ? WHERE id = ?').run(method, shop.id);
+        shop = db.prepare('SELECT * FROM shops WHERE id = ?').get(shop.id);
+        shop = await processBilling(shop); // já gera a cobrança Pix se estiver no dia
+        return sendJson(res, 200, { ok: true, billing: billingInfo(shop) });
+      }
+      if (req.method === 'POST' && p === '/api/painel/assinatura/gerar-pix') {
+        if (!shop.first_payment_at)
+          return sendJson(res, 400, {
+            error: 'O Pix fica disponível depois da primeira mensalidade paga no cartão.',
+          });
+        if (billingMethod(shop) !== 'pix')
+          return sendJson(res, 400, {
+            error: 'Sua forma de pagamento atual é o cartão. Troque para Pix na aba Assinatura primeiro.',
+          });
+        const pending = db.prepare(
+          "SELECT * FROM charges WHERE shop_id = ? AND kind = 'pix' AND status = 'pendente' AND due_date >= ? ORDER BY id DESC"
+        ).get(shop.id, todayInShopTz());
+        const charge = pending || await generatePixCharge(shop);
+        return sendJson(res, 200, { ok: true, charge, billing: billingInfo(shop) });
+      }
+      if (req.method === 'POST' && p === '/api/painel/assinatura/pagar') {
+        if (shop.subscription_cancelled_at)
+          return sendJson(res, 400, {
+            error: 'Sua assinatura está cancelada. Reative na aba Assinatura para voltar a pagar.',
+          });
+        if (effectivePlanStatus(shop) === 'trial')
+          return sendJson(res, 400, {
+            error: 'Você ainda está no teste grátis: nada para pagar agora. '
+              + 'A primeira cobrança cai automática no cartão no fim do teste, se você não cancelar.',
+          });
+        if (effectivePlanStatus(shop) === 'ativo')
+          return sendJson(res, 400, { error: 'Sua assinatura já está ativa e em dia.' });
+        if (billingMethod(shop) === 'pix' && shop.first_payment_at) {
+          const pending = db.prepare(
+            "SELECT * FROM charges WHERE shop_id = ? AND kind = 'pix' AND status = 'pendente' AND due_date >= ? ORDER BY id DESC"
+          ).get(shop.id);
+          const charge = pending || await generatePixCharge(shop);
+          return sendJson(res, 200, { ok: true, charge, billing: billingInfo(shop) });
+        }
+        const charge = await attemptCardCharge(shop);
+        shop = db.prepare('SELECT * FROM shops WHERE id = ?').get(shop.id);
+        return sendJson(res, 200, {
+          ok: true, charge_status: charge.status,
+          effective_status: effectivePlanStatus(shop), paid_until: shop.paid_until,
+          billing: billingInfo(shop),
+        });
+      }
+      if (req.method === 'POST' && p === '/api/painel/assinatura/cancelar') {
+        // cancela quando quiser: no teste, nada é cobrado; assinante ativo
+        // usa até o fim do período já pago e não há nova cobrança
+        db.prepare('UPDATE shops SET subscription_cancelled_at = ? WHERE id = ?')
+          .run(nowTimestampShopTz(), shop.id);
+        shop = db.prepare('SELECT * FROM shops WHERE id = ?').get(shop.id);
+        shop = await processBilling(shop);
+        return sendJson(res, 200, {
+          ok: true, billing: billingInfo(shop),
+          effective_status: effectivePlanStatus(shop),
+          message: effectivePlanStatus(shop) === 'trial'
+            ? 'Assinatura cancelada. Nada será cobrado no seu cartão; a página funciona até o fim do teste.'
+            : 'Assinatura cancelada. Não haverá nova cobrança.',
+        });
+      }
+      if (req.method === 'POST' && p === '/api/painel/assinatura/reativar') {
+        db.prepare('UPDATE shops SET subscription_cancelled_at = NULL WHERE id = ?').run(shop.id);
+        shop = db.prepare('SELECT * FROM shops WHERE id = ?').get(shop.id);
+        if (shop.plan_status === 'cancelado') {
+          const today = todayInShopTz();
+          const status = shop.paid_until && shop.paid_until >= today ? 'ativo'
+            : shop.trial_ends_at && shop.trial_ends_at >= today ? 'trial' : 'vencido';
+          db.prepare('UPDATE shops SET plan_status = ? WHERE id = ?').run(status, shop.id);
+          shop = db.prepare('SELECT * FROM shops WHERE id = ?').get(shop.id);
+        }
+        return sendJson(res, 200, {
+          ok: true, billing: billingInfo(shop),
+          effective_status: effectivePlanStatus(shop),
+        });
+      }
       if (req.method === 'POST' && p === '/api/painel/blocks') {
         const { professional_id, date, start_time, end_time, reason } = await readBody(req);
         if (!date || !start_time || !end_time || end_time <= start_time)
@@ -625,4 +1470,12 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-server.listen(PORT, () => console.log(`AgendaNaHora rodando em http://localhost:${PORT}`));
+server.listen(PORT, () => {
+  console.log(`AgendaNaHora rodando em http://localhost:${PORT}`);
+  // cobrança da assinatura: confere ao subir e de hora em hora quem saiu do
+  // teste / venceu a mensalidade (cartão cobra automático; Pix gera a cobrança)
+  processBillingAll().catch((err) => console.error('Erro no motor de cobrança:', err.message));
+  setInterval(() => {
+    processBillingAll().catch((err) => console.error('Erro no motor de cobrança:', err.message));
+  }, 60 * 60 * 1000).unref();
+});

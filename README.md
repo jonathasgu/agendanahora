@@ -35,6 +35,7 @@ agendanahora/
 │   ├── entrar.html
 │   ├── agendar.html   # página pública da barbearia (/<slug>)
 │   ├── painel.html    # painel do dono
+│   ├── admin.html     # painel do administrador do SaaS (/admin)
 │   ├── style.css
 │   └── app.js
 ├── test.sh            # teste de ponta a ponta (npm test)
@@ -67,6 +68,14 @@ npm test
 | `PORT`     | `3000`                    | Porta do servidor |
 | `NODE_ENV` | —                         | `production` ativa cookie `Secure` (HTTPS) |
 | `DB_PATH`  | `./data/agendanahora.db`     | Caminho do arquivo SQLite |
+| `ADMIN_PASSWORD` | —                   | Senha do painel do administrador (`/admin`), mínimo 8 caracteres. Sem ela, o painel fica desabilitado |
+| `PLAN_PRICE_MONTHLY_CENTS` | `3900`    | Preço mensal sugerido, em centavos (também editável no `/admin`) |
+| `PLAN_PRICE_ANNUAL_CENTS` | `35900` | Preço anual sugerido (R$ 359,00), em centavos (também editável no `/admin`) |
+| `RENEW_WHATSAPP` | —                   | WhatsApp de contato exibido ao dono da barbearia (também editável no `/admin`) |
+| `PAYMENT_PROVIDER` | —                 | `asaas` liga o pagamento real; sem ele, modo simulado |
+| `PAYMENT_API_KEY` | —                  | Chave de API do Asaas (nunca no código) |
+| `PAYMENT_WEBHOOK_SECRET` | —           | Token do webhook configurado no Asaas |
+| `PAYMENT_ENV` | `production`           | `sandbox` para testar no ambiente de testes do Asaas |
 
 Veja `.env.example`. **Nunca** coloque chaves reais no código nem versione o `.env`.
 
@@ -130,32 +139,132 @@ Com isso, `https://agendanahora.online/barbearia-do-ze` já funciona para cada c
 `cp /var/lib/agendanahora/agendanahora.db /backup/agendanahora-$(date +%F).db` via cron,
 de preferência para fora do servidor.
 
-## Planos e assinatura (estado atual)
+## Planos, assinatura e painel do administrador
 
-A tabela `shops` já guarda `plan`, `plan_status` (`trial` | `ativo` | `vencido` |
-`cancelado`), `trial_ends_at` (14 dias grátis no cadastro) e `paid_until`.
-Se a assinatura vence, a página pública para de aceitar agendamentos novos
-(o painel continua acessível para o dono regularizar).
+A tabela `shops` guarda `plan_status` (`trial` | `ativo` | `vencido` |
+`cancelado`), `trial_ends_at` e `paid_until`. Se a assinatura vence, a página
+pública para de aceitar agendamentos novos (o painel continua acessível para
+o dono regularizar, na aba **Assinatura**).
 
-**Cobrança automática ainda não está integrada.** Ponto de integração: quando o
-pagamento confirmar, atualizar a loja para `plan_status='ativo'` e
-`paid_until = hoje + 30 dias`. Caminhos recomendados no Brasil:
+### Como a barbearia paga (fluxo da assinatura)
 
-- **Asaas** — Pix e cartão recorrente, API simples, feito para SaaS brasileiro.
-- **Mercado Pago** — assinaturas via API de preapproval; o Jonathas já tem conta.
+1. **Teste grátis de 14 dias só com cartão de crédito cadastrado.** No
+   cadastro a pessoa escolhe o plano (**Mensal R$ 39,00** ou **Anual
+   R$ 359,00**, editáveis no `/admin`) e cadastra o cartão. Sem cartão, sem
+   teste. **Nada é cobrado no cadastro (R$ 0 hoje)** — o aviso na tela diz
+   isso com todas as letras.
+2. **Durante o teste**, o painel do dono mostra a faixa "Teste grátis até
+   [data] — faltam X dias", com o cartão mascarado (final 1234) e a data da
+   primeira cobrança. Na aba **Assinatura** ele troca de plano (mensal/anual,
+   vale para a próxima cobrança), troca o cartão e **cancela quando quiser,
+   sem pagar nada**.
+3. **Fim do teste sem cancelar:** a primeira cobrança cai **automática no
+   cartão cadastrado**. Aprovada → assinatura ativa. Recusada → página
+   pausada, aviso no painel, e ele troca o cartão na aba Assinatura para
+   tentar de novo (a troca já tenta cobrar na hora).
+4. **Depois da primeira mensalidade paga**, ele pode trocar as próximas para
+   **cobrança Pix**: chegou o dia, o sistema gera a cobrança com **QR Code +
+   Pix copia e cola** dentro da aba Assinatura, ele paga no app do banco e a
+   assinatura renova sozinha quando o pagamento confirma (webhook). **Não é
+   Pix Automático/débito direto** — cada cobrança é gerada e paga na mão.
+   Venceu sem pagar → página pausada até regularizar, com botão de gerar
+   nova cobrança.
+5. **Cancelar** vale a qualquer momento: no teste, nada é cobrado; assinante
+   ativo usa até o fim do período já pago e não há nova cobrança.
 
-Fluxo: criar assinatura no provedor → webhook de pagamento confirmado →
-`UPDATE shops SET plan_status='ativo', paid_until=... WHERE id=?` →
-webhook de cancelamento/atraso → `plan_status='vencido'`.
-As chaves do provedor vão em variáveis de ambiente (ver `.env.example`), nunca no código.
+Quem guarda e cobra o cartão é o **provedor de pagamento (Asaas)**. O
+AgendaNaHora **nunca guarda número de cartão** — só o token do provedor, a
+bandeira e os 4 últimos dígitos. Cada cobrança fica na tabela `charges` e o
+pagamento confirmado também entra no histórico do `/admin` (`payments`).
 
-Enquanto não integra: dá para cobrar no Pix manual e ativar na mão com um `UPDATE`
-no SQLite — suficiente para os primeiros clientes.
+### Modo simulado (sem chaves) e como ligar o pagamento de verdade
+
+Sem `PAYMENT_PROVIDER`/`PAYMENT_API_KEY`, tudo roda em **modo simulado**: as
+telas funcionam de verdade, mas nenhuma cobrança real acontece. Cartão de
+teste terminado em **0002** é recusado na cobrança (ex.: `4000 0000 0000
+0002`); qualquer outro cartão válido é aprovado. O copia e cola do Pix
+simulado é marcado como simulação, e confirmar um Pix de teste é pelo
+endpoint de simulação `POST /api/webhooks/pagamento` com
+`{"provider_charge_id": "...", "status": "pago"}`.
+
+Para ligar o pagamento real (passo a passo):
+
+1. Crie sua conta no **Asaas** (asaas.com) no seu nome/CPF ou CNPJ e complete
+   a verificação da conta — é para ela que as mensalidades vão cair.
+2. No painel do Asaas, pegue a **chave de API**: *Configurações → Integrações
+   → Chave de API*. Para testar antes sem dinheiro real, use o ambiente
+   **sandbox** (sandbox.asaas.com), que tem chave própria.
+3. No servidor (Railway: projeto → serviço → *Variables*), defina:
+   - `PAYMENT_PROVIDER=asaas`
+   - `PAYMENT_API_KEY=` a chave do passo 2
+   - `PAYMENT_ENV=sandbox` enquanto testa; depois troque para `production`
+     **e** para a chave de produção.
+4. Configure o **webhook** no Asaas (*Configurações → Integrações →
+   Webhooks*): URL `https://SEU-DOMINIO/api/webhooks/pagamento`, eventos de
+   pagamento (confirmado/recebido/vencido), e defina um **token de
+   autenticação** — o mesmo valor vai na variável
+   `PAYMENT_WEBHOOK_SECRET` do servidor. É o webhook que avisa "Pix pago" e
+   renova a assinatura sozinho; sem o segredo, o servidor recusa o aviso.
+5. Reinicie o serviço e faça um cadastro de teste: no modo real o formulário
+   passa a pedir também **CPF e CEP do titular** (exigência do Asaas para
+   cadastrar o cartão). Confira no painel do Asaas se o cliente e a cobrança
+   apareceram.
+
+O que muda do simulado para o real: só as variáveis acima. Telas, regras de
+teste/cancelamento/Pix e o `/admin` são os mesmos.
+
+### Painel do administrador (`/admin`)
+
+A ativação manual continua existindo como reserva (ex.: a barbearia pagou por
+fora e você ativa na mão):
+
+1. Defina a senha do administrador na variável de ambiente **`ADMIN_PASSWORD`**
+   (mínimo 8 caracteres; nunca no código). Sem ela, o `/admin` fica desabilitado
+   e mostra as instruções na tela.
+   - **No Railway:** projeto → serviço *agendanahora* → aba *Variables* →
+     *New Variable* → nome `ADMIN_PASSWORD`, valor = sua senha → salvar
+     (o Railway reinicia sozinho).
+   - **Local:** `ADMIN_PASSWORD=sua-senha node server.js` e abra
+     `http://localhost:3000/admin`.
+2. Entre em `/admin` com essa senha. Lá você vê todas as barbearias (nome,
+   link, e-mail e WhatsApp do dono, cadastro, status, vencimento, plano e
+   forma de pagamento, agendamentos), com busca e filtro por status, e o
+   resumo: total, em teste, ativas pagantes, vencidas, receita mensal
+   estimada (ativas × preço mensal) e recebido no mês.
+3. **Ativar 30 dias** (mensal) ou **Ativar 365 dias** (anual) na mão, com o
+   valor recebido editável. Os dias somam a partir de hoje ou do vencimento
+   atual, o que for maior — quem paga adiantado não perde dias. Cada
+   ativação (manual ou automática) fica no **histórico de pagamentos**.
+4. Também dá para **estender o teste** (+7/+14 dias), **marcar
+   vencido/cancelar** (pausa a página pública sem apagar dados), **reativar**,
+   **ver o painel da barbearia em modo suporte somente leitura** e
+   **excluir** a conta de vez (digitando o nome exato; o histórico fica).
+5. Em **Configurações de cobrança** você define os preços mensal/anual e o
+   seu WhatsApp de contato, que aparece como botão na faixa de aviso do
+   painel do dono (a faixa sempre aponta para a aba Assinatura dele).
+
+Segurança do `/admin`: sessão própria em cookie HttpOnly (12h), senha comparada
+em tempo constante e trava após 5 senhas erradas (5 minutos por endereço).
+
+**Cadastro sem duplicar e teste grátis uma vez só:** criar conta exige e-mail
+e WhatsApp do dono (com DDD). Se a conta já existe, e-mail repetido é recusado
+com "Este e-mail já está cadastrado." e telefone repetido — com ou sem
+máscara/`55`, é o mesmo número — com "Este telefone já está cadastrado.",
+orientando a entrar na conta existente e renovar. E o teste grátis é uma vez
+por e-mail/telefone **para sempre**: quem já usou fica registrado só como
+hash com sal próprio (tabela `trial_registry`, sem dado pessoal legível),
+sobrevivendo à exclusão ou cancelamento da conta. Se a pessoa criar conta de
+novo com o mesmo e-mail ou telefone, ela **não ganha outro teste**: a
+primeira cobrança cai já no cadastro, no cartão cadastrado (aprovada, a
+assinatura já nasce ativa; recusada, nasce vencida até trocar o cartão na aba
+Assinatura). O telefone do dono (`owner_phone`) é separado do WhatsApp de
+apresentação da barbearia, que o dono pode trocar na aba Apresentação sem
+afetar o cadastro.
 
 ## Próximos passos sugeridos
 
 1. Registrar o domínio e subir numa VPS/serviço com disco persistente.
-2. Cobrança automática (Asaas ou Mercado Pago) + página de pagamento no painel.
+2. Ligar o pagamento real: conta no Asaas + variáveis `PAYMENT_*` + webhook (ver "Modo simulado" acima).
 3. Lembrete no WhatsApp para o cliente (API oficial do WhatsApp Business ou
    provedor como Z-API/Twilio) — reduz falta sem avisar.
 4. E-mail de recuperação de senha (hoje, se esquecer, só reset manual no banco).

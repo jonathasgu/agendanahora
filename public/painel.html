@@ -59,12 +59,19 @@
     <button class="btn small secondary" id="copyLink" type="button">Copiar link</button>
     <span id="planInfo"></span></p>
   <div class="error sticky-error" id="error" role="alert"></div>
+  <div class="plan-banner support" id="supportBanner" style="display:none">
+    <strong>Modo suporte (somente leitura)</strong>
+    <span>Você está vendo o painel desta barbearia como administrador. Nenhuma alteração é salva aqui.</span>
+    <a class="btn small secondary" href="/admin">Voltar ao administrador</a>
+  </div>
+  <div class="plan-banner" id="planBanner" style="display:none" role="alert"></div>
   <nav class="tabs" aria-label="Abas do painel">
     <button class="tab active" data-tab="agenda"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>Agenda</button>
     <button class="tab" data-tab="servicos"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M20 4 8.12 15.88M14.47 14.48 20 20M8.12 8.12 12 12"/></svg>Serviços</button>
     <button class="tab" data-tab="equipe"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg>Equipe</button>
     <button class="tab" data-tab="horarios"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg>Horários</button>
     <button class="tab" data-tab="apresentacao"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="m2 7 4.41-4.41A2 2 0 0 1 7.83 2h8.34a2 2 0 0 1 1.42.59L22 7"/><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><path d="M2 7h20"/><path d="M22 7v3a2 2 0 0 1-2 2 2.7 2.7 0 0 1-1.59-.63.7.7 0 0 0-.82 0A2.7 2.7 0 0 1 16 12a2.7 2.7 0 0 1-1.59-.63.7.7 0 0 0-.82 0A2.7 2.7 0 0 1 12 12a2.7 2.7 0 0 1-1.59-.63.7.7 0 0 0-.82 0A2.7 2.7 0 0 1 8 12a2.7 2.7 0 0 1-1.59-.63.7.7 0 0 0-.82 0A2.7 2.7 0 0 1 4 12a2 2 0 0 1-2-2V7"/></svg>Apresentação</button>
+    <button class="tab" data-tab="assinatura"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/></svg>Assinatura</button>
   </nav>
 
   <section id="tab-agenda" class="panel-section">
@@ -258,6 +265,63 @@
       </div>
     </div>
   </section>
+  <section id="tab-assinatura" class="panel-section" style="display:none">
+    <div class="panel-card">
+      <h3>Sua assinatura do AgendaNaHora</h3>
+      <div id="assinaturaResumo"></div>
+      <div class="plan-options" style="margin-top:14px" role="group" aria-label="Escolher plano">
+        <button type="button" class="plan-option" id="planOptionMensal">
+          <span class="plan-option-name">Mensal</span>
+          <span class="plan-option-price" id="planPriceMensal">R$ 39,00/mês</span>
+        </button>
+        <button type="button" class="plan-option" id="planOptionAnual">
+          <span class="plan-option-name">Anual</span>
+          <span class="plan-option-price" id="planPriceAnual">R$ 359,00/ano</span>
+        </button>
+      </div>
+      <p class="muted" style="font-size:14px">Trocar de plano vale para a próxima cobrança
+        (no teste grátis, para a primeira). Nada é cobrado na hora da troca.</p>
+      <div id="assinaturaAcoes" style="display:flex;gap:10px;flex-wrap:wrap;margin-top:14px"></div>
+      <div id="pixBox"></div>
+      <p class="save-status" id="assinaturaStatus" role="status"></p>
+    </div>
+    <div class="panel-card">
+      <h3>Cartão de crédito</h3>
+      <p class="muted" style="font-size:14px">O teste grátis e a primeira cobrança são só no cartão.
+        Depois da primeira mensalidade paga, você pode trocar as próximas para cobrança Pix
+        (QR Code + copia e cola gerados a cada vencimento). Quem guarda e cobra o cartão é o
+        provedor de pagamento — o AgendaNaHora nunca guarda o número do cartão.</p>
+      <form id="cardForm">
+        <div class="field"><label for="newCardNumber">Número do cartão</label>
+          <input id="newCardNumber" required inputmode="numeric" autocomplete="cc-number"
+            placeholder="0000 0000 0000 0000" maxlength="23"></div>
+        <div class="field"><label for="newCardHolder">Nome impresso no cartão</label>
+          <input id="newCardHolder" required autocomplete="cc-name" placeholder="Ex.: JOSE DA SILVA"></div>
+        <div class="form-grid">
+          <div class="field"><label for="newCardExpiry">Validade (MM/AA)</label>
+            <input id="newCardExpiry" required inputmode="numeric" autocomplete="cc-exp"
+              placeholder="MM/AA" maxlength="5"></div>
+          <div class="field"><label for="newCardCvv">CVV</label>
+            <input id="newCardCvv" required inputmode="numeric" autocomplete="cc-csc"
+              placeholder="3 dígitos atrás do cartão" maxlength="4"></div>
+        </div>
+        <div class="form-grid" id="newCardHolderInfo" style="display:none">
+          <div class="field"><label for="newCardCpf">CPF do titular</label>
+            <input id="newCardCpf" inputmode="numeric" placeholder="000.000.000-00" maxlength="14"></div>
+          <div class="field"><label for="newCardCep">CEP do titular</label>
+            <input id="newCardCep" inputmode="numeric" autocomplete="postal-code"
+              placeholder="00000-000" maxlength="9"></div>
+        </div>
+        <button class="btn" type="submit" id="cardSubmitBtn">Salvar cartão</button>
+        <p class="save-status" id="cardStatus" role="status"></p>
+      </form>
+    </div>
+    <div class="panel-card">
+      <h3>Histórico de cobranças</h3>
+      <div id="chargesList"><p class="muted">Nenhuma cobrança ainda — você está no teste grátis.</p></div>
+    </div>
+  </section>
+
 </div>
 </div><!-- /painelShell -->
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
@@ -282,15 +346,34 @@ function showToast(msg) {
 document.querySelectorAll('.tab').forEach((t) => t.addEventListener('click', () => {
   document.querySelectorAll('.tab').forEach((x) => x.classList.remove('active'));
   t.classList.add('active');
-  ['agenda', 'servicos', 'equipe', 'horarios', 'apresentacao'].forEach((n) =>
+  ['agenda', 'servicos', 'equipe', 'horarios', 'apresentacao', 'assinatura'].forEach((n) =>
     $('tab-' + n).style.display = n === t.dataset.tab ? 'block' : 'none');
   if (t.dataset.tab === 'agenda') refreshAgendaAuto();
+  if (t.dataset.tab === 'assinatura') loadAssinatura();
 }));
 $('logout').addEventListener('click', async () => { await api('/api/logout', { method: 'POST' }); location.href = '/'; });
 $('copyLink').addEventListener('click', async () => {
   try { await navigator.clipboard.writeText($('publicLink').href); showToast('Link copiado!'); }
   catch { showToast($('publicLink').href); }
 });
+
+// Aviso de plano: teste acabando, plano vencendo ou vencido (página pausada),
+// com o caminho de renovação configurado pelo administrador.
+function renderPlanBanner() {
+  $('supportBanner').style.display = me.support ? 'flex' : 'none';
+  const banner = me.plan_info && me.plan_info.banner;
+  const el = $('planBanner');
+  if (!banner) { el.style.display = 'none'; el.innerHTML = ''; return; }
+  el.className = 'plan-banner ' + banner.level;
+  el.innerHTML = `<strong>${esc(banner.title)}</strong><span>${esc(banner.text)}</span>`
+    + '<button class="btn small" type="button" id="bannerAssinaturaBtn">Assinatura</button>'
+    + (banner.whatsapp_url
+      ? `<a class="btn small secondary" href="${esc(banner.whatsapp_url)}" target="_blank" rel="noopener">Falar no WhatsApp</a>`
+      : '');
+  $('bannerAssinaturaBtn').addEventListener('click', () =>
+    document.querySelector('[data-tab="assinatura"]').click());
+  el.style.display = 'flex';
+}
 
 async function loadMe() {
   me = await api('/api/painel/me');
@@ -302,6 +385,7 @@ async function loadMe() {
   $('planInfo').textContent = me.plan_status === 'trial'
     ? `· Teste grátis até ${fmtDate(me.trial_ends_at)}`
     : `· Plano ${me.plan} · ${me.plan_status}${me.paid_until ? ' até ' + fmtDate(me.paid_until) : ''}`;
+  renderPlanBanner();
   renderServices(); renderProfessionals(); renderHours(); renderBlocks();
   renderProfile(); renderPalette(); renderPaymentMethods(); renderPreview();
 }
@@ -1193,5 +1277,191 @@ function renderPreview() {
     startAgendaAutoRefresh();
   } catch (err) { location.href = '/entrar'; }
 })();
+// ---------- Assinatura: plano, cartão, cobrança Pix, cancelar ----------
+const CHARGE_STATUS = { pendente: 'Aguardando pagamento', pago: 'Pago', recusado: 'Recusado', vencido: 'Vencido', cancelado: 'Cancelado' };
+let assinaturaData = null;
+
+function assinaturaStatusMsg(msg, ok) {
+  const el = $('assinaturaStatus');
+  el.textContent = msg;
+  el.className = 'save-status ' + (ok ? 'ok' : 'err');
+}
+async function loadAssinatura() {
+  try {
+    assinaturaData = await api('/api/painel/assinatura');
+    renderAssinatura();
+  } catch (err) { assinaturaStatusMsg(err.message, false); }
+}
+function renderAssinatura() {
+  const d = assinaturaData;
+  if (!d) return;
+  const b = d.billing;
+  const statusLabel = { trial: 'Teste grátis', ativo: 'Ativa', vencido: 'Vencida (página pausada)', cancelado: 'Cancelada' }[d.effective_status];
+  const rows = [
+    ['Plano', `${b.plan_label} — ${brl(b.next_charge_amount_cents)}${b.plan === 'anual' ? '/ano' : '/mês'}`],
+    ['Situação', statusLabel + (b.cancelled && d.effective_status !== 'cancelado' ? ' (cancelada, sem nova cobrança)' : '')],
+    ['Forma de pagamento', b.method === 'pix' ? 'Cobrança Pix (QR Code + copia e cola)' : `Cartão de crédito${b.card_label ? ' — ' + b.card_label : ''}`],
+  ];
+  if (d.effective_status === 'trial') rows.push(['Teste grátis até', fmtDate(d.trial_ends_at)]);
+  if (d.paid_until) rows.push(['Ativa até', fmtDate(d.paid_until)]);
+  if (b.next_charge_at) rows.push(['Próxima cobrança', `${fmtDate(b.next_charge_at)} — ${brl(b.next_charge_amount_cents)}`]);
+  if (b.simulated) rows.push(['Modo', 'Simulado (nenhum pagamento real; cartão terminado em 0002 recusa)']);
+  $('assinaturaResumo').innerHTML = rows.map(([k, v]) =>
+    `<div class="charge-row"><span class="muted">${esc(k)}</span><strong>${esc(v)}</strong></div>`).join('');
+  $('planPriceMensal').textContent = brl(d.plan_info.price_monthly_cents) + '/mês';
+  $('planPriceAnual').textContent = brl(d.plan_info.price_annual_cents) + '/ano';
+  $('planOptionMensal').classList.toggle('selected', b.plan === 'mensal');
+  $('planOptionAnual').classList.toggle('selected', b.plan === 'anual');
+
+  const actions = [];
+  if (d.effective_status === 'vencido' && !b.cancelled)
+    actions.push('<button class="btn" type="button" id="payNowBtn">'
+      + (b.method === 'pix' && b.can_switch_to_pix ? 'Gerar cobrança Pix' : 'Tentar cobrar o cartão agora')
+      + '</button>');
+  if (b.can_switch_to_pix && b.method === 'cartao' && !b.cancelled)
+    actions.push('<button class="btn secondary" type="button" id="switchPixBtn">Pagar as próximas via Pix</button>');
+  if (b.method === 'pix' && !b.cancelled)
+    actions.push('<button class="btn secondary" type="button" id="switchCardBtn">Voltar para o cartão</button>');
+  if (b.method === 'pix' && b.can_switch_to_pix && !d.pending_pix && !b.cancelled
+      && d.effective_status !== 'trial')
+    actions.push('<button class="btn secondary" type="button" id="genPixBtn">Gerar cobrança Pix</button>');
+  if (!b.cancelled && d.effective_status !== 'cancelado')
+    actions.push('<button class="btn secondary" type="button" id="cancelSubBtn">Cancelar assinatura</button>');
+  if (b.cancelled)
+    actions.push('<button class="btn" type="button" id="reactivateSubBtn">Reativar assinatura</button>');
+  $('assinaturaAcoes').innerHTML = actions.join('');
+
+  const on = (id, fn) => { const el = $(id); if (el) el.addEventListener('click', fn); };
+  const choosePlan = async (plan) => {
+    if (assinaturaData && assinaturaData.billing.plan === plan) return;
+    try {
+      await api('/api/painel/assinatura/plano', { method: 'POST', body: { plan } });
+      assinaturaStatusMsg(plan === 'anual'
+        ? 'Plano anual escolhido: vale para a próxima cobrança.'
+        : 'Plano mensal escolhido: vale para a próxima cobrança.', true);
+      await loadAssinatura();
+    } catch (err) { assinaturaStatusMsg(err.message, false); }
+  };
+  $('planOptionMensal').onclick = () => choosePlan('mensal');
+  $('planOptionAnual').onclick = () => choosePlan('anual');
+  on('payNowBtn', async () => {
+    try {
+      const r = await api('/api/painel/assinatura/pagar', { method: 'POST' });
+      assinaturaStatusMsg(r.charge ? 'Cobrança Pix gerada: pague pelo QR Code ou copia e cola abaixo.'
+        : r.charge_status === 'pago' ? 'Pagamento aprovado! Assinatura ativa.'
+        : 'Cartão recusado. Troque o cartão abaixo e tente de novo.', r.charge_status !== 'recusado');
+      await loadMe(); await loadAssinatura();
+    } catch (err) { assinaturaStatusMsg(err.message, false); }
+  });
+  on('switchPixBtn', async () => {
+    try {
+      await api('/api/painel/assinatura/metodo', { method: 'POST', body: { method: 'pix' } });
+      assinaturaStatusMsg('Pronto: as próximas mensalidades serão cobrança Pix (QR Code + copia e cola).', true);
+      await loadAssinatura();
+    } catch (err) { assinaturaStatusMsg(err.message, false); }
+  });
+  on('switchCardBtn', async () => {
+    try {
+      await api('/api/painel/assinatura/metodo', { method: 'POST', body: { method: 'cartao' } });
+      assinaturaStatusMsg('Pronto: as próximas mensalidades voltam para o cartão automático.', true);
+      await loadAssinatura();
+    } catch (err) { assinaturaStatusMsg(err.message, false); }
+  });
+  on('genPixBtn', async () => {
+    try {
+      await api('/api/painel/assinatura/gerar-pix', { method: 'POST' });
+      await loadAssinatura();
+    } catch (err) { assinaturaStatusMsg(err.message, false); }
+  });
+  on('cancelSubBtn', (e) => {
+    const btn = e.currentTarget;
+    if (btn.dataset.confirm !== '1') {
+      btn.dataset.confirm = '1';
+      btn.textContent = 'Confirmar cancelamento?';
+      return;
+    }
+    api('/api/painel/assinatura/cancelar', { method: 'POST' })
+      .then(async (r) => {
+        assinaturaStatusMsg(r.message, true);
+        await loadMe(); await loadAssinatura();
+      })
+      .catch((err) => assinaturaStatusMsg(err.message, false));
+  });
+  on('reactivateSubBtn', async () => {
+    try {
+      await api('/api/painel/assinatura/reativar', { method: 'POST' });
+      assinaturaStatusMsg('Assinatura reativada.', true);
+      await loadMe(); await loadAssinatura();
+    } catch (err) { assinaturaStatusMsg(err.message, false); }
+  });
+
+  // cobrança Pix pendente: QR Code + copia e cola
+  const pix = d.pending_pix;
+  $('pixBox').innerHTML = pix ? `
+    <div class="pix-box">
+      <strong>Cobrança Pix de ${brl(pix.amount_cents)} — vence ${fmtDate(pix.due_date)}</strong>
+      ${pix.pix_qr_image ? `<div style="margin-top:12px"><img src="${esc(pix.pix_qr_image)}" alt="QR Code Pix"></div>` : ''}
+      <p class="muted" style="font-size:14px">Pague escaneando o QR Code ou colando o código no app do seu banco.
+        Assim que o pagamento cair, a assinatura renova sozinha.</p>
+      <div class="pix-payload" id="pixPayload">${esc(pix.pix_payload || '')}</div>
+      <button class="btn small" type="button" id="copyPixBtn">Copiar código Pix</button>
+    </div>` : '';
+  on('copyPixBtn', async () => {
+    try { await navigator.clipboard.writeText(pix.pix_payload); showToast('Código Pix copiado!'); }
+    catch { showToast('Copie o código manualmente.'); }
+  });
+
+  $('chargesList').innerHTML = d.charges.length ? d.charges.map((c) => `
+    <div class="charge-row">
+      <span>${c.kind === 'pix' ? 'Pix' : 'Cartão'} · ${c.plan === 'anual' ? 'Anual' : 'Mensal'} · vence ${fmtDate(c.due_date)}</span>
+      <span><strong>${brl(c.amount_cents)}</strong> ·
+        <span class="charge-status ${esc(c.status)}">${esc(CHARGE_STATUS[c.status] || c.status)}</span></span>
+    </div>`).join('')
+    : '<p class="muted">Nenhuma cobrança ainda — você está no teste grátis.</p>';
+}
+
+// trocar/adicionar cartão (com máscaras iguais às do cadastro)
+const onlyDigitsPainel = (v, max) => v.replace(/\D/g, '').slice(0, max);
+$('newCardNumber').addEventListener('input', (e) => {
+  e.target.value = onlyDigitsPainel(e.target.value, 19).replace(/(\d{4})(?=\d)/g, '$1 ');
+});
+$('newCardExpiry').addEventListener('input', (e) => {
+  const d = onlyDigitsPainel(e.target.value, 4);
+  e.target.value = d.length > 2 ? d.slice(0, 2) + '/' + d.slice(2) : d;
+});
+$('newCardCvv').addEventListener('input', (e) => { e.target.value = onlyDigitsPainel(e.target.value, 4); });
+api('/api/billing/config').then((cfg) => {
+  if (cfg.requires_holder_info) {
+    $('newCardHolderInfo').style.display = 'grid';
+    $('newCardCpf').required = true;
+    $('newCardCep').required = true;
+  }
+}).catch(() => {});
+$('cardForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const status = $('cardStatus');
+  try {
+    const r = await api('/api/painel/assinatura/trocar-cartao', { method: 'POST', body: { card: {
+      number: $('newCardNumber').value,
+      holder_name: $('newCardHolder').value,
+      expiry: $('newCardExpiry').value,
+      cvv: $('newCardCvv').value,
+      cpf: $('newCardCpf').value || undefined,
+      postal_code: $('newCardCep').value || undefined,
+    }}});
+    status.textContent = r.charge_status === 'pago'
+      ? 'Cartão salvo e pagamento aprovado! Assinatura ativa.'
+      : r.charge_status === 'recusado'
+        ? 'Cartão salvo, mas a cobrança foi recusada. Confira o limite ou tente outro cartão.'
+        : `Cartão salvo: ${r.billing.card_label || ''}.`;
+    status.className = 'save-status ' + (r.charge_status === 'recusado' ? 'err' : 'ok');
+    e.target.reset();
+    await loadMe(); await loadAssinatura();
+  } catch (err) {
+    status.textContent = err.message;
+    status.className = 'save-status err';
+  }
+});
+
 </script>
 </body></html>

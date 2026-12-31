@@ -519,3 +519,61 @@ footer{text-align:center;color:var(--muted2);padding:34px 20px;font-size:13px}
   font-weight:700;text-align:center;box-shadow:var(--shadow);
   opacity:0;pointer-events:none;transition:opacity .2s,transform .2s}
 .toast.show{opacity:1;transform:translate(-50%,0)}
+
+/* aviso de plano no painel do dono + modo suporte */
+.plan-banner{display:flex;align-items:center;gap:12px;flex-wrap:wrap;border-radius:var(--radius);
+  padding:16px 18px;margin:16px 0;font-size:14px;line-height:1.5;border:1px solid var(--border)}
+.plan-banner strong{font-size:15px}
+.plan-banner span{flex:1;min-width:220px}
+.plan-banner.warn{background:var(--accent-soft);border-color:var(--accent);color:var(--text)}
+.plan-banner.warn strong{color:var(--accent)}
+.plan-banner.danger{background:var(--red-soft);border-color:var(--red);color:var(--text)}
+.plan-banner.danger strong{color:var(--red)}
+.plan-banner.support{background:var(--surface);border-color:var(--blue)}
+.plan-banner.support strong{color:var(--link)}
+
+/* painel do administrador (/admin) */
+.badge.trial{background:var(--accent-soft);color:var(--accent)}
+.badge.ativo{background:var(--green-soft);color:var(--green)}
+.badge.vencido{background:var(--red-soft);color:var(--red)}
+.badge.cancelado{background:var(--surface2);color:var(--muted)}
+.stat-cards.admin{grid-template-columns:repeat(auto-fit,minmax(160px,1fr))}
+.admin-filters{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:18px 0 14px}
+.admin-filters input[type=search]{flex:1;min-width:220px;width:auto}
+.admin-filters select{width:auto;min-width:180px}
+.shop-card{background:var(--surface);border:1px solid var(--border-soft);
+  border-radius:var(--radius);padding:18px;margin-bottom:12px}
+.shop-card-head{display:flex;justify-content:space-between;gap:14px;align-items:flex-start;flex-wrap:wrap}
+.shop-card-name{font-weight:800;font-size:17px;display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+.shop-card-meta{color:var(--muted);font-size:14px;line-height:1.65;margin-top:6px}
+.shop-card-meta strong{color:var(--text)}
+.shop-actions{display:flex;gap:9px;flex-wrap:wrap;margin-top:14px}
+.history-row{display:flex;justify-content:space-between;gap:14px;flex-wrap:wrap;
+  background:var(--surface2);border-radius:12px;padding:12px 16px;margin-bottom:9px;font-size:14px}
+.history-row .history-value{font-weight:800;color:var(--green);white-space:nowrap}
+.admin-section-title{font-family:'Bebas Neue','Archivo Narrow','Arial Narrow',sans-serif;
+  text-transform:uppercase;font-size:32px;letter-spacing:.03em;margin:30px 0 12px;font-weight:400}
+
+/* assinatura: plano, cartão do teste, cobrança Pix */
+.plan-banner.info{background:var(--surface);border-color:var(--blue);color:var(--text)}
+.plan-banner.info strong{color:var(--link)}
+.billing-box{border:1px solid var(--border-soft);border-radius:var(--radius);padding:16px;margin:18px 0}
+.billing-box legend{font-weight:800;padding:0 6px}
+.plan-options{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:6px 0 10px}
+@media (max-width:640px){.plan-options{grid-template-columns:1fr}}
+.plan-option{display:flex;flex-direction:column;gap:2px;border:2px solid var(--border);
+  border-radius:var(--radius);padding:14px;cursor:pointer;background:var(--surface)}
+.plan-option input{position:absolute;opacity:0}
+.plan-option.selected{border-color:var(--accent);background:var(--accent-soft)}
+.plan-option-name{font-weight:800}
+.plan-option-price{font-size:20px;font-weight:800;color:var(--accent)}
+.pix-box{text-align:center;border:1px dashed var(--border);border-radius:var(--radius);padding:18px;margin-top:14px}
+.pix-box img{width:220px;height:220px;max-width:80vw;background:#fff;border-radius:12px;padding:8px}
+.pix-payload{word-break:break-all;background:var(--surface);border:1px solid var(--border-soft);
+  border-radius:12px;padding:12px;font-size:13px;margin:12px 0;text-align:left}
+.charge-row{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;
+  border-bottom:1px solid var(--border-soft);padding:10px 0;font-size:14px}
+.charge-status{font-weight:800}
+.charge-status.pago{color:var(--green)}
+.charge-status.pendente{color:var(--accent)}
+.charge-status.recusado,.charge-status.vencido{color:var(--red)}

@@ -8,6 +8,7 @@ PORT=3456
 BASE="http://localhost:$PORT"
 TMP="$(mktemp -d)"
 export DB_PATH="$TMP/test.db" PORT
+export ADMIN_PASSWORD="senha-admin-teste-123"
 node server.js > "$TMP/server.log" 2>&1 &
 SERVER_PID=$!
 trap 'kill $SERVER_PID 2>/dev/null; rm -rf "$TMP"' EXIT
@@ -23,7 +24,7 @@ curl -sf "$BASE/" | grep -q "Agenda" || fail "landing"
 
 echo "2) Criar barbearia de teste (signup)"
 curl -sf -c "$TMP/cookies.txt" -X POST "$BASE/api/signup" -H 'Content-Type: application/json' \
-  -d '{"name":"Barbearia do Zé","slug":"barbearia-do-ze","email":"ze@exemplo.com","password":"senha-teste-123"}' \
+  -d '{"name":"Barbearia do Zé","slug":"barbearia-do-ze","email":"ze@exemplo.com","password":"senha-teste-123","whatsapp":"62 99999-0001","plan":"mensal","card":{"number":"4242 4242 4242 4242","holder_name":"JOSE TESTE","expiry":"12/30","cvv":"123"}}' \
   | grep -q '"slug":"barbearia-do-ze"' || fail "signup"
 
 echo "3) Página pública lista serviços e profissionais"
@@ -583,7 +584,7 @@ done
 echo "36) Fuso America/Sao_Paulo: horário de hoje que já passou (no fuso da loja) não marca"
 # barbearia nova aberta o dia todo para o teste não depender do relógio
 curl -sf -c "$TMP/cookies2.txt" -X POST "$BASE/api/signup" -H 'Content-Type: application/json' \
-  -d '{"name":"Barbearia Fuso","slug":"barbearia-fuso","email":"fuso@exemplo.com","password":"senha-teste-123"}' \
+  -d '{"name":"Barbearia Fuso","slug":"barbearia-fuso","email":"fuso@exemplo.com","password":"senha-teste-123","whatsapp":"62 98888-0001","plan":"mensal","card":{"number":"4242 4242 4242 4242","holder_name":"JOSE TESTE","expiry":"12/30","cvv":"123"}}' \
   > /dev/null || fail "signup barbearia fuso"
 curl -sf -b "$TMP/cookies2.txt" -X PUT "$BASE/api/painel/settings" -H 'Content-Type: application/json' \
   -d '{"slot_interval_min":60,"open_time":"00:00","close_time":"23:00","closed_weekdays":[]}' \
@@ -677,6 +678,461 @@ grep -q '.pro-text{min-width:0}' "$TMP/style-38.css" || fail "CSS do nome longo 
 # "Marcar outro horário" limpa nome e WhatsApp do cliente anterior
 grep -q "clientName').value = ''" "$TMP/agendar-38.html" || fail "limpar nome ao marcar outro horário"
 grep -q "clientWhatsapp').value = ''" "$TMP/agendar-38.html" || fail "limpar WhatsApp ao marcar outro horário"
+
+echo "39) Admin sem ADMIN_PASSWORD fica desabilitado (503) com instrução de como ativar"
+env -u ADMIN_PASSWORD DB_PATH="$TMP/test-sem-admin.db" PORT=3457 node server.js > "$TMP/server2.log" 2>&1 &
+SERVER2_PID=$!
+sleep 1
+CODE=$(curl -s -o "$TMP/admin-off.json" -w '%{http_code}' "http://localhost:3457/api/admin/overview")
+[ "$CODE" = "503" ] || fail "admin sem senha retornou $CODE (esperado 503)"
+grep -q 'ADMIN_PASSWORD' "$TMP/admin-off.json" || fail "instrução de como ativar o admin"
+CODE=$(curl -s -o /dev/null -w '%{http_code}' -X POST "http://localhost:3457/api/admin/login" \
+  -H 'Content-Type: application/json' -d '{"password":"qualquer-coisa"}')
+[ "$CODE" = "503" ] || fail "login admin desabilitado retornou $CODE (esperado 503)"
+curl -sf "http://localhost:3457/admin" | grep -q 'Administrador desabilitado' || fail "página /admin desabilitada"
+kill $SERVER2_PID 2>/dev/null
+
+echo "40) Admin: login errado recusa (401), certo entra e lista as barbearias"
+CODE=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/api/admin/overview")
+[ "$CODE" = "401" ] || fail "overview sem login retornou $CODE (esperado 401)"
+CODE=$(curl -s -o "$TMP/admin-login-err.json" -w '%{http_code}' -X POST "$BASE/api/admin/login" \
+  -H 'Content-Type: application/json' -d '{"password":"senha-errada"}')
+[ "$CODE" = "401" ] || fail "login admin errado retornou $CODE (esperado 401)"
+grep -q 'incorreta' "$TMP/admin-login-err.json" || fail "erro claro de senha do admin"
+curl -sf -c "$TMP/admin-cookies.txt" -X POST "$BASE/api/admin/login" \
+  -H 'Content-Type: application/json' -d '{"password":"senha-admin-teste-123"}' \
+  | grep -q '"ok":true' || fail "login admin certo"
+curl -sf -b "$TMP/admin-cookies.txt" "$BASE/api/admin/overview" > "$TMP/admin-overview.json" || fail "overview admin"
+node -e "
+const d = JSON.parse(require('fs').readFileSync('$TMP/admin-overview.json', 'utf8'));
+const ze = d.shops.find((s) => s.slug === 'barbearia-do-ze');
+if (!ze) { console.error('barbearia-do-ze não listada no admin'); process.exit(1); }
+if (ze.effective_status !== 'trial') { console.error('status esperado trial:', ze.effective_status); process.exit(1); }
+if (!(ze.appointments_total >= 1)) { console.error('contagem de agendamentos:', ze.appointments_total); process.exit(1); }
+if (d.summary.total_shops < 1 || d.settings.price_monthly_cents !== 3900) {
+  console.error('resumo/preço padrão inesperado:', JSON.stringify(d.summary), JSON.stringify(d.settings));
+  process.exit(1);
+}
+" || fail "overview do admin (lista, resumo, preço padrão da landing)"
+curl -sf "$BASE/admin" > "$TMP/admin.html" || fail "HTML /admin"
+for TRECHO in 'Painel do administrador' 'Ativar 30 dias' 'Ativar 365 dias' 'dias de teste' \
+    'Histórico de pagamentos' 'Configurações de cobrança' 'ADMIN_PASSWORD' 'Receita mensal estimada'; do
+  grep -q "$TRECHO" "$TMP/admin.html" || fail "página /admin sem: $TRECHO"
+done
+ZE_ID=$(node -e "const d=JSON.parse(require('fs').readFileSync('$TMP/admin-overview.json','utf8'));console.log(d.shops.find(s=>s.slug==='barbearia-do-ze').id)")
+
+echo "41) Admin ativa 30 dias: status vira ativo, vencimento soma e histórico registra"
+curl -sf -b "$TMP/admin-cookies.txt" -X POST "$BASE/api/admin/shops/$ZE_ID/action" \
+  -H 'Content-Type: application/json' \
+  -d '{"action":"ativar_30","amount_cents":3900,"note":"Pix de teste"}' > "$TMP/admin-ativar.json" || fail "ativar 30 dias"
+node -e "
+const d = JSON.parse(require('fs').readFileSync('$TMP/admin-ativar.json', 'utf8'));
+const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
+const min = new Date(today + 'T12:00:00Z'); min.setUTCDate(min.getUTCDate() + 30);
+if (d.plan_status !== 'ativo') { console.error('status após ativar:', d.plan_status); process.exit(1); }
+if (!(d.paid_until >= min.toISOString().slice(0, 10))) {
+  console.error('paid_until deveria ser hoje+30 ou mais (não perde o teste):', d.paid_until);
+  process.exit(1);
+}
+" || fail "ativação de 30 dias (status/vencimento)"
+curl -sf -b "$TMP/admin-cookies.txt" "$BASE/api/admin/overview" > "$TMP/admin-overview2.json" || fail "overview após ativar"
+node -e "
+const d = JSON.parse(require('fs').readFileSync('$TMP/admin-overview2.json', 'utf8'));
+const ze = d.shops.find((s) => s.slug === 'barbearia-do-ze');
+if (ze.effective_status !== 'ativo') { console.error('ze deveria estar ativa:', ze.effective_status); process.exit(1); }
+if (d.summary.active < 1 || d.summary.monthly_revenue_estimate_cents < 3900) {
+  console.error('receita estimada:', JSON.stringify(d.summary)); process.exit(1);
+}
+const pay = d.payments.find((p) => p.shop_slug === 'barbearia-do-ze' && p.kind === 'mensal');
+if (!pay || pay.amount_cents !== 3900 || pay.days !== 30 || !pay.paid_until_after) {
+  console.error('histórico de pagamento não registrado:', JSON.stringify(d.payments)); process.exit(1);
+}
+if (d.summary.received_month_cents < 3900) { console.error('recebido no mês:', d.summary.received_month_cents); process.exit(1); }
+" || fail "histórico e receita após ativação"
+
+echo "42) Admin marca vencido: página pública recusa agendamento e dono vê aviso de renovação"
+curl -sf -b "$TMP/admin-cookies.txt" -X POST "$BASE/api/admin/shops/$ZE_ID/action" \
+  -H 'Content-Type: application/json' -d '{"action":"marcar_vencido"}' \
+  | grep -q '"plan_status":"vencido"' || fail "marcar vencido"
+CODE=$(curl -s -o "$TMP/book-vencido.json" -w '%{http_code}' -X POST "$BASE/api/shop/barbearia-do-ze/book" \
+  -H 'Content-Type: application/json' \
+  -d "{\"service_id\":$SERVICE_ID,\"professional_id\":$PRO_ID,\"date\":\"$DATE\",\"start_time\":\"16:00\",\"client_name\":\"Cliente Vencido\",\"client_whatsapp\":\"(62) 90000-0002\"}")
+[ "$CODE" = "403" ] || fail "agendar com plano vencido retornou $CODE (esperado 403)"
+grep -q 'assinatura vencida' "$TMP/book-vencido.json" || fail "mensagem de assinatura vencida"
+curl -sf -b "$TMP/cookies.txt" "$BASE/api/painel/me" > "$TMP/me-vencido.json" || fail "me vencido"
+node -e "
+const d = JSON.parse(require('fs').readFileSync('$TMP/me-vencido.json', 'utf8'));
+if (!d.plan_info || d.plan_info.effective_status !== 'vencido') {
+  console.error('plan_info vencido:', JSON.stringify(d.plan_info)); process.exit(1);
+}
+if (!d.plan_info.banner || d.plan_info.banner.level !== 'danger'
+    || !/pausada/.test(d.plan_info.banner.text)) {
+  console.error('aviso de plano vencido no painel do dono:', JSON.stringify(d.plan_info.banner));
+  process.exit(1);
+}
+" || fail "aviso de vencido no painel do dono"
+grep -q 'planBanner' "$TMP/painel-38.html" || fail "banner de plano no HTML do painel"
+grep -q 'bannerAssinaturaBtn' "$TMP/painel-38.html" || fail "faixa de aviso aponta para a aba Assinatura"
+
+echo "43) Configurações de cobrança: WhatsApp de renovação aparece no aviso do dono"
+curl -sf -b "$TMP/admin-cookies.txt" -X PUT "$BASE/api/admin/settings" \
+  -H 'Content-Type: application/json' \
+  -d '{"price_monthly_cents":3900,"price_annual_cents":35900,"renew_whatsapp":"62 98888-7777","renew_text":"Chama no WhatsApp e paga via Pix."}' \
+  | grep -q '5562988887777' || fail "salvar configurações de cobrança"
+curl -sf -b "$TMP/cookies.txt" "$BASE/api/painel/me" > "$TMP/me-renovar.json" || fail "me renovar"
+grep -q 'wa.me/5562988887777' "$TMP/me-renovar.json" || fail "botão WhatsApp de renovação com o número configurado"
+grep -q 'aba Assinatura' "$TMP/me-renovar.json" || fail "aviso vencido aponta para a aba Assinatura"
+CODE=$(curl -s -o /dev/null -w '%{http_code}' -b "$TMP/admin-cookies.txt" -X PUT "$BASE/api/admin/settings" \
+  -H 'Content-Type: application/json' -d '{"renew_whatsapp":"98888-7777"}')
+[ "$CODE" = "400" ] || fail "whatsapp de renovação sem DDD retornou $CODE (esperado 400)"
+
+echo "44) Reativar volta ao período vigente e a página pública aceita de novo"
+curl -sf -b "$TMP/admin-cookies.txt" -X POST "$BASE/api/admin/shops/$ZE_ID/action" \
+  -H 'Content-Type: application/json' -d '{"action":"reativar"}' \
+  | grep -q '"plan_status":"ativo"' || fail "reativar plano"
+curl -sf "$BASE/api/shop/barbearia-do-ze" | grep -q '"active":true' || fail "página pública ativa após reativar"
+
+echo "45) Estender teste de uma barbearia nova e aviso de teste acabando"
+curl -sf -c "$TMP/cookies2.txt" -X POST "$BASE/api/signup" -H 'Content-Type: application/json' \
+  -d '{"name":"Barbearia Nova","slug":"barbearia-nova","email":"nova@exemplo.com","password":"senha-teste-456","whatsapp":"62 97777-6666","plan":"mensal","card":{"number":"4242 4242 4242 4242","holder_name":"JOSE TESTE","expiry":"12/30","cvv":"123"}}' \
+  | grep -q '"slug":"barbearia-nova"' || fail "signup barbearia nova"
+curl -sf -b "$TMP/admin-cookies.txt" "$BASE/api/admin/overview" > "$TMP/admin-overview3.json" || fail "overview 3"
+NOVA_ID=$(node -e "const d=JSON.parse(require('fs').readFileSync('$TMP/admin-overview3.json','utf8'));console.log(d.shops.find(s=>s.slug==='barbearia-nova').id)")
+ANTES=$(node -e "const d=JSON.parse(require('fs').readFileSync('$TMP/admin-overview3.json','utf8'));console.log(d.shops.find(s=>s.slug==='barbearia-nova').trial_ends_at)")
+curl -sf -b "$TMP/admin-cookies.txt" -X POST "$BASE/api/admin/shops/$NOVA_ID/action" \
+  -H 'Content-Type: application/json' -d '{"action":"estender_teste_7"}' > "$TMP/admin-teste.json" || fail "estender teste"
+node -e "
+const d = JSON.parse(require('fs').readFileSync('$TMP/admin-teste.json', 'utf8'));
+const antes = new Date('$ANTES' + 'T12:00:00Z'); antes.setUTCDate(antes.getUTCDate() + 7);
+if (d.trial_ends_at !== antes.toISOString().slice(0, 10)) {
+  console.error('teste deveria estender 7 dias do vencimento atual:', d.trial_ends_at, 'esperado', antes.toISOString().slice(0, 10));
+  process.exit(1);
+}
+" || fail "extensão de teste soma do vencimento atual"
+# força o fim do teste para amanhã e confere o aviso no painel do dono
+AMANHA=$(node -e "const d=new Date(new Date().toLocaleDateString('en-CA',{timeZone:'America/Sao_Paulo'})+'T12:00:00Z');d.setUTCDate(d.getUTCDate()+1);console.log(d.toISOString().slice(0,10))")
+DB_PATH="$DB_PATH" AMANHA="$AMANHA" node -e "
+const { DatabaseSync } = require('node:sqlite');
+const db = new DatabaseSync(process.env.DB_PATH);
+db.prepare('UPDATE shops SET trial_ends_at = ? WHERE slug = ?').run(process.env.AMANHA, 'barbearia-nova');
+"
+curl -sf -b "$TMP/cookies2.txt" "$BASE/api/painel/me" > "$TMP/me-teste.json" || fail "me teste acabando"
+node -e "
+const d = JSON.parse(require('fs').readFileSync('$TMP/me-teste.json', 'utf8'));
+if (!d.plan_info.banner || d.plan_info.banner.level !== 'warn'
+    || !/Teste grátis até/.test(d.plan_info.banner.title)) {
+  console.error('aviso de teste acabando:', JSON.stringify(d.plan_info)); process.exit(1);
+}
+" || fail "aviso de teste acabando no painel do dono"
+
+echo "46) Suporte do admin abre o painel da barbearia somente leitura"
+curl -sf -b "$TMP/admin-cookies.txt" -c "$TMP/suporte-cookies.txt" \
+  -X POST "$BASE/api/admin/shops/$ZE_ID/support" | grep -q '"/painel"' || fail "abrir suporte"
+curl -sf -b "$TMP/suporte-cookies.txt" "$BASE/api/painel/me" > "$TMP/me-suporte.json" || fail "me suporte"
+grep -q '"support":true' "$TMP/me-suporte.json" || fail "flag de suporte no painel"
+CODE=$(curl -s -o "$TMP/suporte-patch.json" -w '%{http_code}' -b "$TMP/suporte-cookies.txt" \
+  -X PATCH "$BASE/api/painel/services/$SERVICE_ID" -H 'Content-Type: application/json' \
+  -d '{"name":"Alterado pelo suporte"}')
+[ "$CODE" = "403" ] || fail "alteração em modo suporte retornou $CODE (esperado 403)"
+grep -q 'somente leitura' "$TMP/suporte-patch.json" || fail "mensagem de somente leitura"
+
+echo "47) Excluir barbearia exige o nome exato e mantém o histórico"
+CODE=$(curl -s -o /dev/null -w '%{http_code}' -b "$TMP/admin-cookies.txt" \
+  -X POST "$BASE/api/admin/shops/$NOVA_ID/action" -H 'Content-Type: application/json' \
+  -d '{"action":"excluir","confirm_name":"nome errado"}')
+[ "$CODE" = "400" ] || fail "excluir com nome errado retornou $CODE (esperado 400)"
+curl -sf -b "$TMP/admin-cookies.txt" -X POST "$BASE/api/admin/shops/$NOVA_ID/action" \
+  -H 'Content-Type: application/json' -d '{"action":"excluir","confirm_name":"Barbearia Nova"}' \
+  | grep -q '"deleted":true' || fail "excluir barbearia"
+CODE=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/api/shop/barbearia-nova")
+[ "$CODE" = "404" ] || fail "barbearia excluída retornou $CODE (esperado 404)"
+curl -sf -b "$TMP/admin-cookies.txt" "$BASE/api/admin/overview" > "$TMP/admin-overview4.json" || fail "overview 4"
+node -e "
+const d = JSON.parse(require('fs').readFileSync('$TMP/admin-overview4.json', 'utf8'));
+if (d.shops.some((s) => s.slug === 'barbearia-nova')) { console.error('excluída ainda listada'); process.exit(1); }
+const hist = d.payments.find((p) => p.shop_slug === 'barbearia-nova' && p.kind === 'teste');
+if (!hist || hist.shop_id !== null) { console.error('histórico deveria ficar sem vínculo:', JSON.stringify(hist)); process.exit(1); }
+" || fail "exclusão mantém histórico sem vínculo"
+
+echo "48) Cadastro duplicado: e-mail repetido e telefone repetido (outra máscara) são recusados"
+CODE=$(curl -s -o "$TMP/dup-email.json" -w '%{http_code}' -X POST "$BASE/api/signup" \
+  -H 'Content-Type: application/json' \
+  -d '{"name":"Outra Barbearia","slug":"outra-barbearia","email":"ZE@exemplo.com","password":"senha-teste-123","whatsapp":"62 97777-0001"}')
+[ "$CODE" = "409" ] || fail "e-mail repetido retornou $CODE (esperado 409)"
+grep -q 'Este e-mail já está cadastrado' "$TMP/dup-email.json" || fail "mensagem de e-mail já cadastrado"
+grep -q 'Entre na sua conta e renove' "$TMP/dup-email.json" || fail "orientação de entrar e renovar (e-mail)"
+CODE=$(curl -s -o "$TMP/dup-fone.json" -w '%{http_code}' -X POST "$BASE/api/signup" \
+  -H 'Content-Type: application/json' \
+  -d '{"name":"Outra Barbearia","slug":"outra-barbearia","email":"outra@exemplo.com","password":"senha-teste-123","whatsapp":"+55 (62) 99999-0001"}')
+[ "$CODE" = "409" ] || fail "telefone repetido com outra máscara retornou $CODE (esperado 409)"
+grep -q 'Este telefone já está cadastrado' "$TMP/dup-fone.json" || fail "mensagem de telefone já cadastrado"
+CODE=$(curl -s -o "$TMP/sem-fone.json" -w '%{http_code}' -X POST "$BASE/api/signup" \
+  -H 'Content-Type: application/json' \
+  -d '{"name":"Sem Telefone","slug":"sem-telefone","email":"semfone@exemplo.com","password":"senha-teste-123"}')
+[ "$CODE" = "400" ] || fail "cadastro sem WhatsApp do dono retornou $CODE (esperado 400)"
+grep -q 'Informe seu WhatsApp com DDD' "$TMP/sem-fone.json" || fail "mensagem de WhatsApp obrigatório"
+curl -sf -X POST "$BASE/api/signup" -H 'Content-Type: application/json' \
+  -d '{"name":"Barbearia Livre","slug":"barbearia-livre","email":"livre@exemplo.com","password":"senha-teste-123","whatsapp":"62 96666-0001","plan":"mensal","card":{"number":"4242 4242 4242 4242","holder_name":"JOSE TESTE","expiry":"12/30","cvv":"123"}}' \
+  > "$TMP/signup-livre.json" || fail "cadastro com e-mail e telefone novos"
+grep -q '"plan_status":"trial"' "$TMP/signup-livre.json" || fail "conta nova ganha o teste grátis"
+grep -q '"trial_used":false' "$TMP/signup-livre.json" || fail "trial_used false para conta nova"
+curl -sf "$BASE/criar-conta" > "$TMP/criar-conta.html" || fail "HTML criar conta"
+grep -q 'Seu WhatsApp (com DDD)' "$TMP/criar-conta.html" || fail "campo WhatsApp do dono no criar conta"
+grep -q 'teste grátis é uma vez só' "$TMP/criar-conta.html" || fail "aviso de teste uma vez só"
+grep -q 'Cartão de crédito para o teste grátis' "$TMP/criar-conta.html" || fail "etapa do cartão no criar conta"
+grep -q 'não cobramos nada agora' "$TMP/criar-conta.html" || fail "aviso de R\$ 0 no cadastro"
+
+echo "49) Teste grátis é uma vez só: conta excluída não ganha outro teste com mesmo e-mail/telefone"
+# a Barbearia Nova foi excluída no teste 47 (nova@exemplo.com / 62 97777-6666)
+curl -sf -c "$TMP/cookies3.txt" -X POST "$BASE/api/signup" -H 'Content-Type: application/json' \
+  -d '{"name":"Barbearia Nova De Novo","slug":"barbearia-nova-de-novo","email":"nova@exemplo.com","password":"senha-teste-789","whatsapp":"62 95555-0001","plan":"mensal","card":{"number":"4000 0000 0000 0002","holder_name":"JOSE TESTE","expiry":"12/30","cvv":"123"}}' \
+  > "$TMP/signup-denovo.json" || fail "recadastro com e-mail que já usou o teste"
+node -e "
+const d = JSON.parse(require('fs').readFileSync('$TMP/signup-denovo.json', 'utf8'));
+if (d.trial_used !== true || d.plan_status !== 'vencido') {
+  console.error('recadastro deveria nascer vencido, sem teste:', JSON.stringify(d)); process.exit(1);
+}
+if (!/já usou o teste grátis/.test(d.message || '') || !/recusada/.test(d.message || '')) {
+  console.error('mensagem de teste já usado:', d.message); process.exit(1);
+}
+" || fail "recadastro sem novo teste (e-mail)"
+curl -sf "$BASE/api/shop/barbearia-nova-de-novo" | grep -q '"active":false' \
+  || fail "página de quem já usou o teste nasce pausada até assinar"
+curl -sf -b "$TMP/cookies3.txt" "$BASE/api/painel/me" > "$TMP/me-denovo.json" || fail "me recadastro"
+node -e "
+const d = JSON.parse(require('fs').readFileSync('$TMP/me-denovo.json', 'utf8'));
+if (!d.plan_info.banner || d.plan_info.banner.level !== 'danger') {
+  console.error('aviso para assinar no painel do recadastro:', JSON.stringify(d.plan_info)); process.exit(1);
+}
+" || fail "aviso de assinar para quem já usou o teste"
+# mesmo telefone da conta excluída, e-mail novo: também sem teste
+curl -sf -X POST "$BASE/api/signup" -H 'Content-Type: application/json' \
+  -d '{"name":"Barbearia Telefone Velho","slug":"barbearia-telefone-velho","email":"telefonevelho@exemplo.com","password":"senha-teste-789","whatsapp":"(62) 97777-6666","plan":"mensal","card":{"number":"4242 4242 4242 4242","holder_name":"JOSE TESTE","expiry":"12/30","cvv":"123"}}' \
+  > "$TMP/signup-fonevelho.json" || fail "recadastro com telefone que já usou o teste"
+grep -q '"trial_used":true' "$TMP/signup-fonevelho.json" || fail "telefone que já usou o teste não ganha outro"
+grep -q 'Este telefone já usou o teste grátis' "$TMP/signup-fonevelho.json" || fail "mensagem de telefone que já usou o teste"
+grep -q '"plan_status":"ativo"' "$TMP/signup-fonevelho.json" || fail "recadastro com cartão bom cobra a primeira na hora e ativa"
+# e o admin consegue ativar quem voltou e pagou (caminho do pagamento)
+curl -sf -b "$TMP/admin-cookies.txt" "$BASE/api/admin/overview" > "$TMP/admin-overview5.json" || fail "overview 5"
+DENOVO_ID=$(node -e "const d=JSON.parse(require('fs').readFileSync('$TMP/admin-overview5.json','utf8'));console.log(d.shops.find(s=>s.slug==='barbearia-nova-de-novo').id)")
+curl -sf -b "$TMP/admin-cookies.txt" -X POST "$BASE/api/admin/shops/$DENOVO_ID/action" \
+  -H 'Content-Type: application/json' -d '{"action":"ativar_30","amount_cents":3900}' \
+  | grep -q '"plan_status":"ativo"' || fail "ativar quem voltou e pagou"
+curl -sf "$BASE/api/shop/barbearia-nova-de-novo" | grep -q '"active":true' \
+  || fail "página ativa depois de assinar"
+
+echo "51) Assinatura: cadastro sem cartão é recusado; cartão inválido também; config simulada"
+CODE=$(curl -s -o "$TMP/sem-cartao.json" -w '%{http_code}' -X POST "$BASE/api/signup" \
+  -H 'Content-Type: application/json' \
+  -d '{"name":"Sem Cartao","slug":"sem-cartao","email":"semcartao@exemplo.com","password":"senha-teste-123","whatsapp":"62 94444-0001"}')
+[ "$CODE" = "400" ] || fail "cadastro sem cartão retornou $CODE (esperado 400)"
+grep -q 'Cadastre um cartão de crédito para começar o teste grátis' "$TMP/sem-cartao.json" \
+  || fail "mensagem de cartão obrigatório no teste"
+CODE=$(curl -s -o "$TMP/cartao-invalido.json" -w '%{http_code}' -X POST "$BASE/api/signup" \
+  -H 'Content-Type: application/json' \
+  -d '{"name":"Cartao Invalido","slug":"cartao-invalido","email":"cartaoinvalido@exemplo.com","password":"senha-teste-123","whatsapp":"62 94444-0002","card":{"number":"4242 4242 4242 4241","holder_name":"JOSE TESTE","expiry":"12/30","cvv":"123"}}')
+[ "$CODE" = "400" ] || fail "cartão fora do Luhn retornou $CODE (esperado 400)"
+grep -q 'Número do cartão inválido' "$TMP/cartao-invalido.json" || fail "mensagem de cartão inválido"
+curl -sf "$BASE/api/billing/config" > "$TMP/billing-config.json" || fail "config de cobrança"
+node -e "
+const d = JSON.parse(require('fs').readFileSync('$TMP/billing-config.json', 'utf8'));
+if (d.simulated !== true || d.price_monthly_cents !== 3900 || d.price_annual_cents !== 35900) {
+  console.error('config deveria ser simulada R\$39/R\$359:', JSON.stringify(d)); process.exit(1);
+}
+" || fail "config de cobrança simulada com preços padrão"
+
+echo "52) Assinatura: cadastro com cartão cria teste de 14 dias sem cobrança"
+curl -sf -c "$TMP/cookies4.txt" -X POST "$BASE/api/signup" -H 'Content-Type: application/json' \
+  -d '{"name":"Assinatura Teste","slug":"assinatura-teste","email":"assinatura@exemplo.com","password":"senha-teste-123","whatsapp":"62 94444-0003","plan":"mensal","card":{"number":"4242 4242 4242 4242","holder_name":"JOSE TESTE","expiry":"12/30","cvv":"123"}}' \
+  > "$TMP/signup-assinatura.json" || fail "signup com cartão"
+grep -q '"plan_status":"trial"' "$TMP/signup-assinatura.json" || fail "cadastro com cartão entra no teste"
+curl -sf -b "$TMP/cookies4.txt" "$BASE/api/painel/assinatura" > "$TMP/assinatura1.json" || fail "aba assinatura"
+node -e "
+const d = JSON.parse(require('fs').readFileSync('$TMP/assinatura1.json', 'utf8'));
+if (d.effective_status !== 'trial' || d.charges.length !== 0) {
+  console.error('teste não deveria ter cobrança:', JSON.stringify(d)); process.exit(1);
+}
+if (d.billing.card_last4 !== '4242' || d.billing.method !== 'cartao'
+    || d.billing.next_charge_amount_cents !== 3900 || !d.billing.next_charge_at) {
+  console.error('billing do teste:', JSON.stringify(d.billing)); process.exit(1);
+}
+const dias = Math.round((new Date(d.trial_ends_at) - new Date()) / 86400000);
+if (dias < 13 || dias > 14) { console.error('teste deveria ser de 14 dias:', d.trial_ends_at); process.exit(1); }
+" || fail "teste de 14 dias sem cobrança, cartão mascarado"
+curl -sf -b "$TMP/cookies4.txt" "$BASE/painel" > "$TMP/painel-assinatura.html" || fail "HTML painel assinatura"
+for TRECHO in 'data-tab="assinatura"' 'Sua assinatura do AgendaNaHora' 'Histórico de cobranças' 'planOptionAnual'; do
+  grep -q "$TRECHO" "$TMP/painel-assinatura.html" || fail "painel sem aba Assinatura: $TRECHO"
+done
+# Pix antes da primeira mensalidade paga é recusado
+CODE=$(curl -s -o "$TMP/pix-cedo.json" -w '%{http_code}' -b "$TMP/cookies4.txt" \
+  -X POST "$BASE/api/painel/assinatura/metodo" -H 'Content-Type: application/json' \
+  -d '{"method":"pix"}')
+[ "$CODE" = "400" ] || fail "Pix antes da primeira paga retornou $CODE (esperado 400)"
+grep -q 'depois da primeira mensalidade paga' "$TMP/pix-cedo.json" || fail "mensagem Pix só após primeira paga"
+# trocar mensal -> anual -> mensal na aba (vale para a próxima cobrança)
+curl -sf -b "$TMP/cookies4.txt" -X POST "$BASE/api/painel/assinatura/plano" \
+  -H 'Content-Type: application/json' -d '{"plan":"anual"}' > "$TMP/plano-anual.json" \
+  || fail "trocar para anual"
+grep -q '"plan":"anual"' "$TMP/plano-anual.json" || fail "plano anual na aba Assinatura"
+grep -q '"next_charge_amount_cents":35900' "$TMP/plano-anual.json" || fail "anual R\$ 359 na próxima cobrança"
+curl -sf -b "$TMP/cookies4.txt" -X POST "$BASE/api/painel/assinatura/plano" \
+  -H 'Content-Type: application/json' -d '{"plan":"mensal"}' > /dev/null || fail "voltar para mensal"
+
+echo "53) Assinatura: cancelar no teste não cobra nada"
+curl -sf -c "$TMP/cookies5.txt" -X POST "$BASE/api/signup" -H 'Content-Type: application/json' \
+  -d '{"name":"Cancel Teste","slug":"cancel-teste","email":"cancel@exemplo.com","password":"senha-teste-123","whatsapp":"62 94444-0004","plan":"anual","card":{"number":"4242 4242 4242 4242","holder_name":"JOSE TESTE","expiry":"12/30","cvv":"123"}}' \
+  > /dev/null || fail "signup cancel teste"
+curl -sf -b "$TMP/cookies5.txt" -X POST "$BASE/api/painel/assinatura/cancelar" \
+  | grep -q 'Nada será cobrado' || fail "cancelar no teste avisa que não cobra"
+ONTEM=$(node -e "const d=new Date(new Date().toLocaleDateString('en-CA',{timeZone:'America/Sao_Paulo'})+'T12:00:00Z');d.setUTCDate(d.getUTCDate()-1);console.log(d.toISOString().slice(0,10))")
+DB_PATH="$DB_PATH" ONTEM="$ONTEM" node -e "
+const { DatabaseSync } = require('node:sqlite');
+const db = new DatabaseSync(process.env.DB_PATH);
+db.prepare('UPDATE shops SET trial_ends_at = ? WHERE slug = ?').run(process.env.ONTEM, 'cancel-teste');
+"
+curl -sf -b "$TMP/cookies5.txt" "$BASE/api/painel/assinatura" > "$TMP/assinatura-cancel.json" \
+  || fail "assinatura cancelada"
+node -e "
+const d = JSON.parse(require('fs').readFileSync('$TMP/assinatura-cancel.json', 'utf8'));
+if (d.effective_status !== 'cancelado' || d.charges.length !== 0) {
+  console.error('cancelado no teste não deveria cobrar:', JSON.stringify(d)); process.exit(1);
+}
+" || fail "cancelar no teste: sem cobrança e cancelado"
+curl -sf "$BASE/api/shop/cancel-teste" | grep -q '"active":false' \
+  || fail "página pausada após cancelar e acabar o teste"
+
+echo "54) Assinatura: fim do teste sem cancelar cobra o cartão e ativa"
+DB_PATH="$DB_PATH" ONTEM="$ONTEM" node -e "
+const { DatabaseSync } = require('node:sqlite');
+const db = new DatabaseSync(process.env.DB_PATH);
+db.prepare('UPDATE shops SET trial_ends_at = ? WHERE slug = ?').run(process.env.ONTEM, 'assinatura-teste');
+"
+curl -sf -b "$TMP/cookies4.txt" "$BASE/api/painel/assinatura" > "$TMP/assinatura2.json" \
+  || fail "assinatura após fim do teste"
+node -e "
+const d = JSON.parse(require('fs').readFileSync('$TMP/assinatura2.json', 'utf8'));
+if (d.effective_status !== 'ativo' || !d.billing.first_payment_at) {
+  console.error('primeira cobrança deveria ativar:', JSON.stringify(d)); process.exit(1);
+}
+const c = d.charges[0];
+if (!c || c.kind !== 'cartao' || c.status !== 'pago' || c.amount_cents !== 3900) {
+  console.error('cobrança do fim do teste:', JSON.stringify(d.charges)); process.exit(1);
+}
+" || fail "fim do teste cobra R\$ 39 no cartão e ativa"
+curl -sf "$BASE/api/shop/assinatura-teste" | grep -q '"active":true' \
+  || fail "página ativa após primeira cobrança"
+
+echo "55) Assinatura: cartão recusado no fim do teste pausa; trocar cartão reativa"
+curl -sf -c "$TMP/cookies6.txt" -X POST "$BASE/api/signup" -H 'Content-Type: application/json' \
+  -d '{"name":"Recusa Teste","slug":"recusa-teste","email":"recusa@exemplo.com","password":"senha-teste-123","whatsapp":"62 94444-0005","plan":"mensal","card":{"number":"4000 0000 0000 0002","holder_name":"JOSE TESTE","expiry":"12/30","cvv":"123"}}' \
+  > /dev/null || fail "signup cartão que recusa"
+DB_PATH="$DB_PATH" ONTEM="$ONTEM" node -e "
+const { DatabaseSync } = require('node:sqlite');
+const db = new DatabaseSync(process.env.DB_PATH);
+db.prepare('UPDATE shops SET trial_ends_at = ? WHERE slug = ?').run(process.env.ONTEM, 'recusa-teste');
+"
+curl -sf -b "$TMP/cookies6.txt" "$BASE/api/painel/assinatura" > "$TMP/assinatura-recusa.json" \
+  || fail "assinatura recusada"
+node -e "
+const d = JSON.parse(require('fs').readFileSync('$TMP/assinatura-recusa.json', 'utf8'));
+if (d.effective_status !== 'vencido' || !d.charges[0] || d.charges[0].status !== 'recusado') {
+  console.error('cartão recusado deveria pausar:', JSON.stringify(d)); process.exit(1);
+}
+" || fail "cartão recusado pausa a assinatura"
+curl -sf "$BASE/api/shop/recusa-teste" | grep -q '"active":false' \
+  || fail "página pausada com cartão recusado"
+curl -sf -b "$TMP/cookies6.txt" -X POST "$BASE/api/painel/assinatura/trocar-cartao" \
+  -H 'Content-Type: application/json' \
+  -d '{"card":{"number":"4242 4242 4242 4242","holder_name":"JOSE TESTE","expiry":"12/30","cvv":"123"}}' \
+  > "$TMP/trocar-cartao.json" || fail "trocar cartão"
+grep -q '"charge_status":"pago"' "$TMP/trocar-cartao.json" || fail "trocar cartão cobra e aprova"
+curl -sf "$BASE/api/shop/recusa-teste" | grep -q '"active":true' \
+  || fail "página reativada após trocar o cartão"
+
+echo "56) Assinatura: depois da primeira paga, Pix gera QR/copia-e-cola e pagamento renova"
+curl -sf -b "$TMP/cookies4.txt" -X POST "$BASE/api/painel/assinatura/metodo" \
+  -H 'Content-Type: application/json' -d '{"method":"pix"}' \
+  | grep -q '"method":"pix"' || fail "trocar para cobrança Pix após primeira paga"
+DB_PATH="$DB_PATH" ONTEM="$ONTEM" node -e "
+const { DatabaseSync } = require('node:sqlite');
+const db = new DatabaseSync(process.env.DB_PATH);
+db.prepare('UPDATE shops SET paid_until = ? WHERE slug = ?').run(process.env.ONTEM, 'assinatura-teste');
+"
+curl -sf -b "$TMP/cookies4.txt" "$BASE/api/painel/assinatura" > "$TMP/assinatura-pix.json" \
+  || fail "assinatura com cobrança Pix gerada"
+PIX_ID=$(node -e "
+const d = JSON.parse(require('fs').readFileSync('$TMP/assinatura-pix.json', 'utf8'));
+if (!d.pending_pix || !d.pending_pix.pix_payload || d.pending_pix.amount_cents !== 3900) {
+  console.error('cobrança Pix pendente com copia e cola:', JSON.stringify(d.pending_pix)); process.exit(1);
+}
+console.log(d.pending_pix.provider_charge_id);
+") || fail "cobrança Pix gerada com copia e cola"
+curl -sf -X POST "$BASE/api/webhooks/pagamento" -H 'Content-Type: application/json' \
+  -d "{\"provider_charge_id\":\"$PIX_ID\",\"status\":\"pago\"}" \
+  | grep -q '"ok":true' || fail "webhook simulado confirma Pix"
+curl -sf -b "$TMP/cookies4.txt" "$BASE/api/painel/assinatura" > "$TMP/assinatura-pix-pago.json" \
+  || fail "assinatura após Pix pago"
+node -e "
+const d = JSON.parse(require('fs').readFileSync('$TMP/assinatura-pix-pago.json', 'utf8'));
+const pix = d.charges.find((c) => c.kind === 'pix');
+if (d.effective_status !== 'ativo' || !pix || pix.status !== 'pago') {
+  console.error('Pix pago deveria renovar:', JSON.stringify(d)); process.exit(1);
+}
+" || fail "Pix pago renova a assinatura"
+
+echo "57) Assinatura: Pix vencido sem pagar pausa; gerar nova cobrança regulariza"
+DB_PATH="$DB_PATH" ONTEM="$ONTEM" node -e "
+const { DatabaseSync } = require('node:sqlite');
+const db = new DatabaseSync(process.env.DB_PATH);
+db.prepare('UPDATE shops SET paid_until = ? WHERE slug = ?').run(process.env.ONTEM, 'assinatura-teste');
+"
+curl -sf -b "$TMP/cookies4.txt" "$BASE/api/painel/assinatura" > "$TMP/assinatura-pix2.json" \
+  || fail "nova cobrança Pix do ciclo"
+PIX2_ID=$(node -e "
+const d = JSON.parse(require('fs').readFileSync('$TMP/assinatura-pix2.json', 'utf8'));
+if (!d.pending_pix) { console.error('deveria gerar cobrança Pix do ciclo'); process.exit(1); }
+console.log(d.pending_pix.provider_charge_id);
+") || fail "cobrança Pix do novo ciclo"
+DB_PATH="$DB_PATH" ONTEM="$ONTEM" node -e "
+const { DatabaseSync } = require('node:sqlite');
+const db = new DatabaseSync(process.env.DB_PATH);
+db.prepare(\"UPDATE charges SET due_date = ? WHERE provider_charge_id = '$PIX2_ID'\").run(process.env.ONTEM);
+"
+curl -sf -b "$TMP/cookies4.txt" "$BASE/api/painel/assinatura" > "$TMP/assinatura-pix-vencido.json" \
+  || fail "assinatura Pix vencido"
+node -e "
+const d = JSON.parse(require('fs').readFileSync('$TMP/assinatura-pix-vencido.json', 'utf8'));
+const vencida = d.charges.find((c) => c.kind === 'pix' && c.status === 'vencido');
+if (d.effective_status !== 'vencido' || !vencida) {
+  console.error('Pix vencido deveria pausar:', JSON.stringify(d)); process.exit(1);
+}
+" || fail "Pix vencido pausa a assinatura"
+curl -sf "$BASE/api/shop/assinatura-teste" | grep -q '"active":false' \
+  || fail "página pausada com Pix vencido"
+curl -sf -b "$TMP/cookies4.txt" -X POST "$BASE/api/painel/assinatura/gerar-pix" \
+  > "$TMP/gerar-pix-novo.json" || fail "gerar nova cobrança Pix"
+PIX3_ID=$(node -e "
+const d = JSON.parse(require('fs').readFileSync('$TMP/gerar-pix-novo.json', 'utf8'));
+if (!d.charge || d.charge.status !== 'pendente' || !d.charge.pix_payload) {
+  console.error('nova cobrança Pix pendente:', JSON.stringify(d)); process.exit(1);
+}
+console.log(d.charge.provider_charge_id);
+") || fail "nova cobrança Pix gerada após vencimento"
+curl -sf -X POST "$BASE/api/webhooks/pagamento" -H 'Content-Type: application/json' \
+  -d "{\"provider_charge_id\":\"$PIX3_ID\",\"status\":\"pago\"}" > /dev/null \
+  || fail "webhook paga nova cobrança Pix"
+curl -sf "$BASE/api/shop/assinatura-teste" | grep -q '"active":true' \
+  || fail "página reativada após pagar nova cobrança Pix"
+
+echo "50) Força bruta no login do admin trava após 5 senhas erradas (429)"
+for i in 1 2 3 4 5; do
+  curl -s -o /dev/null -X POST "$BASE/api/admin/login" -H 'Content-Type: application/json' \
+    -d '{"password":"tentativa-errada"}'
+done
+CODE=$(curl -s -o "$TMP/admin-lock.json" -w '%{http_code}' -X POST "$BASE/api/admin/login" \
+  -H 'Content-Type: application/json' -d '{"password":"senha-admin-teste-123"}')
+[ "$CODE" = "429" ] || fail "login após 5 erros retornou $CODE (esperado 429)"
+grep -q 'Muitas tentativas' "$TMP/admin-lock.json" || fail "mensagem de trava por força bruta"
 
 echo ""
 echo "✅ Todos os testes passaram."
