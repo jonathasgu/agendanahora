@@ -578,10 +578,10 @@ const server = http.createServer(async (req, res) => {
           return sendJson(res, 400, { error: 'Endereço muito longo (máximo 200 caracteres).' });
         const instagram = normalizeInstagram(b.instagram);
         if (instagram === undefined)
-          return sendJson(res, 400, { error: 'Instagram inválido. Informe o @ do estabelecimento.' });
+          return sendJson(res, 400, { error: 'Instagram inválido. Informe o @ do estabelecimento, ex.: @barbeariadoze — ou cole o link do perfil.' });
         const whatsapp = normalizeWhatsapp(b.whatsapp);
         if (whatsapp === undefined)
-          return sendJson(res, 400, { error: 'WhatsApp inválido. Informe o número com DDD.' });
+          return sendJson(res, 400, { error: 'WhatsApp inválido. Informe o número com DDD, ex.: 62 99999-1234.' });
         // logo: ausente = mantém a atual; null/vazio = remove; data URL = troca
         let logo = shop.logo || null;
         if ('logo' in b) {

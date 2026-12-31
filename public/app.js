@@ -54,6 +54,24 @@ const whatsappDigits = (value) => {
   return d.length === 10 || d.length === 11 ? '55' + d : d;
 };
 
+// Validação igual à do servidor, para a prévia do painel não mostrar botão
+// quebrado: retorna o valor normalizado, null se vazio, undefined se inválido.
+function normalizeInstagramClient(value) {
+  const raw = String(value ?? '').trim();
+  if (!raw) return null;
+  const fromUrl = raw.match(/instagram\.com\/([^/?#\s]+)/i);
+  const user = (fromUrl ? fromUrl[1] : raw).replace(/^@/, '').replace(/\/+$/, '');
+  if (!/^[A-Za-z0-9._]{1,30}$/.test(user)) return undefined;
+  return user;
+}
+function normalizeWhatsappClient(value) {
+  const digits = String(value ?? '').replace(/\D/g, '').replace(/^0+/, '');
+  if (!digits) return null;
+  if (digits.length === 10 || digits.length === 11) return '55' + digits;
+  if ((digits.length === 12 || digits.length === 13) && digits.startsWith('55')) return digits;
+  return undefined;
+}
+
 // "dinheiro, cartão e Pix" / "só Pix" a partir da lista de formas aceitas
 function paymentLabel(methods) {
   const labels = { dinheiro: 'dinheiro', cartao: 'cartão', pix: 'Pix' };

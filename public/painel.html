@@ -41,6 +41,13 @@
   </symbol>
 </defs></svg>
 
+<!-- a casca do painel só aparece depois de confirmar a sessão:
+     deslogado vai direto pro login, sem flash de painel vazio -->
+<div id="painelLoading" class="loading">
+  <div class="font-display">Abrindo seu painel…</div>
+  <p>Um instante…</p>
+</div>
+<div id="painelShell" style="display:none">
 <header class="top"><div class="wrap"><a class="logo" href="/">Agenda<span>NaHora</span></a>
 <button class="btn small secondary" id="logout">Sair</button></div></header>
 <div class="barber-stripe"></div>
@@ -188,8 +195,8 @@
           <div class="field full"><label class="label-with-icon" for="profileAddress">
             <svg class="brand-icon" aria-hidden="true" focusable="false"><use href="#icon-google-maps"/></svg>Endereço</label>
             <input id="profileAddress" maxlength="200" placeholder="Ex.: Av. T-63, 1234 — Setor Bueno, Goiânia">
-            <p class="field-help">Escreva o endereço completo, com bairro e cidade. Na página do cliente ele fica
-              clicável e o botão “Ver rota no Google Maps” leva direto pra rota até o local —
+            <p class="field-help">Escreva o endereço completo, com bairro e cidade. Na página do cliente ele vira
+              um botão azul com esse endereço escrito, que leva direto pra rota no Google Maps —
               o link é gerado automaticamente a partir daqui, sem colar link nenhum.</p>
             <p id="mapsPreviewWrap" style="display:none;margin:10px 0 0">
               <a id="mapsPreview" class="chip maps" target="_blank" rel="noopener noreferrer">
@@ -235,6 +242,7 @@
 
     <p class="preview-label">Prévia — é assim que o cliente vê o topo da página</p>
     <div id="previewWrap" data-theme="marinho">
+      <!-- prévia do cabeçalho do cliente -->
       <div class="shop-head" style="margin-top:0">
         <div class="barber-stripe"></div>
         <div class="shop-head-body">
@@ -251,6 +259,7 @@
     </div>
   </section>
 </div>
+</div><!-- /painelShell -->
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 <script src="/app.js"></script>
 <script>
@@ -275,6 +284,7 @@ document.querySelectorAll('.tab').forEach((t) => t.addEventListener('click', () 
   t.classList.add('active');
   ['agenda', 'servicos', 'equipe', 'horarios', 'apresentacao'].forEach((n) =>
     $('tab-' + n).style.display = n === t.dataset.tab ? 'block' : 'none');
+  if (t.dataset.tab === 'agenda') refreshAgendaAuto();
 }));
 $('logout').addEventListener('click', async () => { await api('/api/logout', { method: 'POST' }); location.href = '/'; });
 $('copyLink').addEventListener('click', async () => {
@@ -314,7 +324,34 @@ $('agendaDate').addEventListener('change', () => {
   if ($('agendaDate').value) { anchorDate = $('agendaDate').value; loadAgenda(); }
 });
 
-async function loadAgenda() {
+// Atualização automática da agenda: quando um cliente agenda pela página
+// pública, o painel aberto mostra sozinho, sem F5 (polling + voltar o foco).
+let agendaKnownIds = null;   // ids do período exibido, para detectar agendamento novo
+let agendaPeriodKey = '';
+let agendaLastRefresh = 0;
+let agendaRefreshing = false;
+let agendaRefreshQueued = false;
+
+function agendaUserBusy() {
+  // não re-renderiza por cima de uma edição aberta no card do cliente
+  return !!document.querySelector(
+    '#agendaDays .notes-form, #agendaDays .reschedule-box, #agendaDays [data-action="confirmar-cancelar"]');
+}
+function refreshAgendaAuto() {
+  if (document.hidden || agendaUserBusy()) return;
+  if (Date.now() - agendaLastRefresh < 5000) return;
+  loadAgenda(true);
+}
+function startAgendaAutoRefresh() {
+  setInterval(refreshAgendaAuto, 25000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshAgendaAuto(); });
+  window.addEventListener('focus', refreshAgendaAuto);
+}
+
+async function loadAgenda(auto = false) {
+  if (agendaRefreshing) { if (!auto) agendaRefreshQueued = true; return; }
+  agendaRefreshing = true;
+  try {
   $('agendaDate').value = anchorDate;
   const days = agendaMode === 'semana' ? 7 : 1;
   const from = anchorDate;
@@ -323,10 +360,22 @@ async function loadAgenda() {
   try {
     ({ appointments } = await api(`/api/painel/agenda?from=${from}&to=${to}`));
   } catch (err) {
-    $('agendaDays').innerHTML = '<div class="empty-day">Não deu para carregar a agenda. Tente trocar de dia.</div>';
+    // na atualização automática, mantém o que está na tela e tenta de novo depois
+    if (!auto)
+      $('agendaDays').innerHTML = '<div class="empty-day">Não deu para carregar a agenda. Tente trocar de dia.</div>';
     return;
   }
   agendaAppointments = appointments;
+  const periodKey = `${agendaMode}:${anchorDate}`;
+  if (auto && agendaKnownIds && periodKey === agendaPeriodKey) {
+    const fresh = appointments.filter((a) => !agendaKnownIds.has(a.id) && a.status === 'agendado');
+    if (fresh.length === 1)
+      showToast(`Novo agendamento: ${fresh[0].client_name} às ${fresh[0].start_time} (${fmtDate(fresh[0].date)})`);
+    else if (fresh.length > 1)
+      showToast(`${fresh.length} novos agendamentos na sua agenda!`);
+  }
+  agendaKnownIds = new Set(appointments.map((a) => a.id));
+  agendaPeriodKey = periodKey;
   const counted = appointments.filter((a) => a.status === 'agendado' || a.status === 'concluido');
   $('statCountLabel').textContent = agendaMode === 'semana' ? 'Horários da semana' : 'Horários do dia';
   $('statCount').textContent = counted.length;
@@ -346,7 +395,14 @@ async function loadAgenda() {
         : '<div class="empty-day">Nenhum agendamento nesse dia ainda. Quando um cliente marcar pela página pública, ele aparece aqui na hora.</div>'}
     </div>`);
   }
+  const scrollY = window.scrollY;
   $('agendaDays').innerHTML = blocks.join('');
+  if (auto && Math.abs(window.scrollY - scrollY) > 2) window.scrollTo(0, scrollY);
+  } finally {
+    agendaRefreshing = false;
+    agendaLastRefresh = Date.now();
+    if (agendaRefreshQueued) { agendaRefreshQueued = false; loadAgenda(); }
+  }
 }
 
 function apptCardHtml(a) {
@@ -565,6 +621,14 @@ function serviceFormHtml(s) {
     <label class="check-line"><input type="checkbox" name="active" ${!s || s.active ? 'checked' : ''}>
       Aparecer na página de agendamento</label>
     <div class="error"></div>
+    <div class="zero-price-confirm" style="display:none;background:var(--accent-soft);border-radius:12px;padding:12px 14px;margin-top:12px">
+      <strong>Preço zero — serviço grátis?</strong>
+      <span style="display:block;font-size:14px;margin-top:2px">O cliente vai ver R$ 0,00 neste serviço.</span>
+      <div class="inline-edit-actions" style="margin-top:10px">
+        <button type="button" class="btn small" data-zero-yes>Sim, é grátis</button>
+        <button type="button" class="btn small secondary" data-zero-no>Voltar</button>
+      </div>
+    </div>
     <div class="inline-edit-actions">
       <button class="btn small">Salvar serviço</button>
       <button type="button" class="btn small secondary" data-cancel>× Cancelar</button>
@@ -576,6 +640,21 @@ function wireServiceForm(form, s) {
   form.querySelector('[data-cancel]').addEventListener('click', () => {
     if (s) renderServices(); else $('newServiceSlot').innerHTML = '';
   });
+  // preço zero pede confirmação em dois tempos (serviço grátis pode ser intencional)
+  const zeroBox = form.querySelector('.zero-price-confirm');
+  form.elements.price.addEventListener('input', () => {
+    delete form.dataset.zeroConfirmed;
+    zeroBox.style.display = 'none';
+  });
+  zeroBox.querySelector('[data-zero-yes]').addEventListener('click', () => {
+    form.dataset.zeroConfirmed = '1';
+    zeroBox.style.display = 'none';
+    form.requestSubmit();
+  });
+  zeroBox.querySelector('[data-zero-no]').addEventListener('click', () => {
+    zeroBox.style.display = 'none';
+    form.elements.price.focus();
+  });
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     const name = form.elements.name.value.trim();
@@ -583,6 +662,12 @@ function wireServiceForm(form, s) {
     if (name.length < 2) return showError(form.querySelector('.error'), new Error('Informe o nome do serviço.'));
     if (!Number.isFinite(price) || price < 0)
       return showError(form.querySelector('.error'), new Error('Informe um preço válido, ex.: 40,00.'));
+    if (price === 0 && form.dataset.zeroConfirmed !== '1') {
+      hideError(form.querySelector('.error'));
+      zeroBox.style.display = 'block';
+      zeroBox.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      return;
+    }
     const body = {
       name, price_cents: Math.round(price * 100),
       duration_min: Number(form.elements.duration.value) || 30,
@@ -854,7 +939,7 @@ $('blockForm').addEventListener('submit', async (e) => {
 // ---------- Apresentação: logo, campos com salvamento automático, paleta,
 // formas de pagamento em chips e prévia ao vivo ----------
 const PALETTES = [
-  { id: 'marinho', name: 'Marinho escuro', desc: 'O fundo atual, azul-marinho com âmbar', bg: 'linear-gradient(180deg,#24365c,#0e1626)', accent: '#f7b731' },
+  { id: 'marinho', name: 'Marinho escuro', desc: 'Azul-marinho com âmbar', bg: 'linear-gradient(180deg,#24365c,#0e1626)', accent: '#f7b731' },
   { id: 'creme', name: 'Creme terracota', desc: 'Claro e quente, igual ao espaço de teste', bg: 'linear-gradient(180deg,#f6f1e8,#efe6d8)', accent: '#b3541e' },
   { id: 'grafite', name: 'Grafite', desc: 'Preto elegante com dourado', bg: 'linear-gradient(180deg,#23242a,#101114)', accent: '#e8c15a' },
   { id: 'verde', name: 'Verde escuro', desc: 'Verde profundo com dourado', bg: 'linear-gradient(180deg,#17362a,#0a1a14)', accent: '#e0aa4e' },
@@ -950,11 +1035,21 @@ function setProfileStatus(text, kind) {
 }
 let profileSaveTimer;
 async function saveProfile(showToastMsg) {
+  // valida igual ao servidor antes de salvar: sem DDD ou @ inválido não salva
+  // e a prévia não mostra botão quebrado
+  if (normalizeInstagramClient($('profileInstagram').value) === undefined) {
+    setProfileStatus('Instagram inválido. Informe o @ do estabelecimento, ex.: @barbeariadoze — ou cole o link do perfil.', 'err');
+    return false;
+  }
+  if (normalizeWhatsappClient($('profileWhatsapp').value) === undefined) {
+    setProfileStatus('WhatsApp inválido. Informe o número com DDD, ex.: 62 99999-1234.', 'err');
+    return false;
+  }
   setProfileStatus('Salvando…');
   try {
     const r = await api('/api/painel/profile', { method: 'PUT', body: profileBody() });
     Object.assign(me, r);
-    setProfileStatus('Salvo! A página do cliente já mostra a nova apresentação, incluindo o endereço clicável com rota no Google Maps e os botões de Instagram e WhatsApp preenchidos.', 'ok');
+    setProfileStatus('Salvo! A página do cliente já mostra a nova apresentação, incluindo o botão azul com o endereço e os botões de Instagram e WhatsApp preenchidos.', 'ok');
     if (showToastMsg) showToast('Apresentação salva! Já está valendo na sua página pública.');
     renderPreview();
     return true;
@@ -1063,24 +1158,24 @@ function renderPreview() {
     ? `<img class="shop-logo" src="${me.logo}" alt="">`
     : '<div class="shop-logo shop-logo-fallback" aria-hidden="true">✂</div>';
   const address = $('profileAddress').value.trim();
-  const instagram = $('profileInstagram').value.trim().replace(/^@/, '').replace(/.*instagram\.com\//i, '').replace(/\/.*$/, '');
-  const whatsapp = $('profileWhatsapp').value.trim();
+  // só mostra botão válido na prévia: Instagram/WhatsApp inválidos somem
+  // (o erro aparece no status do salvamento), nunca botão quebrado
+  const instagram = normalizeInstagramClient($('profileInstagram').value);
+  const whatsapp = normalizeWhatsappClient($('profileWhatsapp').value);
   const chips = [];
   if (address) {
+    // só o botão azul, com o endereço que o dono colocou (sem escrever "rota")
     const maps = `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(address)}`;
-    chips.push(`<a class="chip" href="${maps}" target="_blank" rel="noopener noreferrer">
+    chips.push(`<a class="chip maps" href="${maps}" target="_blank" rel="noopener noreferrer" title="Abrir no Google Maps">
       <svg class="brand-icon" aria-hidden="true" focusable="false"><use href="#icon-google-maps"/></svg>
-      <span style="text-decoration:underline">${esc(address)}</span></a>`);
-    chips.push(`<a class="chip maps" href="${maps}" target="_blank" rel="noopener noreferrer">
-      <svg class="brand-icon" aria-hidden="true" focusable="false"><use href="#icon-google-maps"/></svg>
-      <span>Ver rota no Google Maps</span></a>`);
+      <span>${esc(address)}</span></a>`);
   }
   if (instagram)
     chips.push(`<a class="chip instagram" href="https://instagram.com/${esc(instagram)}" target="_blank" rel="noopener noreferrer">
       <svg class="brand-icon" aria-hidden="true" focusable="false"><use href="#icon-instagram"/></svg>
       <span>@${esc(instagram)}</span></a>`);
-  if (whatsapp.replace(/\D/g, '').length >= 8)
-    chips.push(`<a class="chip whatsapp" href="https://wa.me/${whatsappDigits(whatsapp)}" target="_blank" rel="noopener noreferrer">
+  if (whatsapp)
+    chips.push(`<a class="chip whatsapp" href="https://wa.me/${whatsapp}" target="_blank" rel="noopener noreferrer">
       <svg class="brand-icon" aria-hidden="true" focusable="false"><use href="#icon-whatsapp"/></svg>
       <span>WhatsApp ${esc(formatWhatsapp(whatsapp))}</span></a>`);
   $('previewChips').innerHTML = chips.join('');
@@ -1091,8 +1186,11 @@ function renderPreview() {
     $('agendaDate').value = anchorDate;
     $('blockDate').value = addDays(todayIso(), 1);
     $('blockDate').min = todayIso();
-    await loadMe();
+    await loadMe(); // se não tiver sessão, cai no catch e vai pro login sem mostrar a casca
     await loadAgenda();
+    $('painelLoading').style.display = 'none';
+    $('painelShell').style.display = 'block';
+    startAgendaAutoRefresh();
   } catch (err) { location.href = '/entrar'; }
 })();
 </script>

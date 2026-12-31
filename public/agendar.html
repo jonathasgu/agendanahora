@@ -41,7 +41,7 @@
   </symbol>
 </defs></svg>
 
-<header class="top"><div class="wrap"><a class="logo" href="/">Agenda<span>NaHora</span></a></div></header>
+<header class="top"><div class="wrap"><span class="logo logo-static">Agenda<span>NaHora</span></span></div></header>
 <div class="barber-stripe"></div>
 <div class="wrap">
   <div id="loading" class="loading">
@@ -61,9 +61,8 @@
         </div>
       </div>
       <div class="chips">
-        <a id="addressChip" class="chip" target="_blank" rel="noopener noreferrer" style="display:none"><svg class="brand-icon" aria-hidden="true" focusable="false"><use href="#icon-google-maps"/></svg><span id="addressText" style="text-decoration:underline"></span></a>
         <span class="chip" id="hoursChip" style="display:none"><span class="dot"></span><span id="hoursText"></span></span>
-        <a id="mapsLink" class="chip maps" target="_blank" rel="noopener noreferrer" style="display:none"><svg class="brand-icon" aria-hidden="true" focusable="false"><use href="#icon-google-maps"/></svg><span>Ver rota no Google Maps</span></a>
+        <a id="mapsLink" class="chip maps" target="_blank" rel="noopener noreferrer" style="display:none" title="Abrir no Google Maps"><svg class="brand-icon" aria-hidden="true" focusable="false"><use href="#icon-google-maps"/></svg><span id="mapsLabel"></span></a>
         <a id="instagramLink" class="chip instagram" target="_blank" rel="noopener noreferrer" style="display:none"><svg class="brand-icon" aria-hidden="true" focusable="false"><use href="#icon-instagram"/></svg><span id="instagramLabel">Instagram</span></a>
         <a id="whatsappLink" class="chip whatsapp" target="_blank" rel="noopener noreferrer" style="display:none"><svg class="brand-icon" aria-hidden="true" focusable="false"><use href="#icon-whatsapp"/></svg><span id="whatsappLabel">WhatsApp</span></a>
       </div>
@@ -126,8 +125,8 @@
         <h2>Horário marcado!</h2>
         <p class="done-intro" id="doneIntro"></p>
         <div class="done-summary" id="doneSummary"></div>
-        <a id="doneMapsLink" class="done-route" target="_blank" rel="noopener noreferrer" style="display:none">
-          <span class="route-line"><svg class="brand-icon" aria-hidden="true" focusable="false"><use href="#icon-google-maps"/></svg>Ver rota no Google Maps</span>
+        <a id="doneMapsLink" class="done-route" target="_blank" rel="noopener noreferrer" style="display:none" title="Abrir no Google Maps">
+          <svg class="brand-icon" aria-hidden="true" focusable="false"><use href="#icon-google-maps"/></svg>
           <span class="route-address" id="doneAddress"></span>
         </a>
         <p class="done-note" id="doneNote"></p>
@@ -282,15 +281,12 @@ function hoursChipText() {
       $('shopLogo').style.display = 'block'; $('shopLogoFallback').style.display = 'none';
     }
     if (shop.description) { $('shopDescription').textContent = shop.description; $('shopDescription').style.display = 'block'; }
-    if (shop.address) {
-      $('addressText').textContent = shop.address;
-      if (shop.maps_url) $('addressChip').href = shop.maps_url;
-      $('addressChip').style.display = 'inline-flex';
-    }
     const hoursText = hoursChipText();
     if (hoursText) { $('hoursText').textContent = hoursText; $('hoursChip').style.display = 'inline-flex'; }
     if (shop.address && shop.maps_url) {
+      // só o botão azul, com o endereço que o dono colocou (sem escrever "rota")
       $('mapsLink').href = shop.maps_url;
+      $('mapsLabel').textContent = shop.address;
       $('mapsLink').style.display = 'inline-flex';
     }
     if (shop.instagram_url) {
@@ -303,16 +299,21 @@ function hoursChipText() {
       $('whatsappLabel').textContent = `WhatsApp ${shop.whatsapp_display || formatWhatsapp(shop.whatsapp)}`;
       $('whatsappLink').style.display = 'inline-flex';
     }
-    $('loading').style.display = 'none';
-    $('page').style.display = 'block';
+    // só mostra a página depois de montar tudo: sem flash de estado vazio
+    const showPage = () => {
+      $('loading').style.display = 'none';
+      $('page').style.display = 'block';
+    };
     if (!shop.active) {
       showError($('error'), new Error('Agendamento online temporariamente indisponível nesta barbearia.'));
       $('booking').style.display = 'none';
+      showPage();
       return;
     }
     if (!shop.services.length || !shop.professionals.length) {
       $('booking').style.display = 'none';
       $('emptyShop').style.display = 'block';
+      showPage();
       return;
     }
     $('services').innerHTML = shop.services.map((s) =>
@@ -325,7 +326,7 @@ function hoursChipText() {
     $('professionals').innerHTML = shop.professionals.map((p) =>
       `<button type="button" class="pro" data-id="${p.id}" aria-pressed="false">
         <span class="pro-initial">${esc((p.name || '?').trim()[0].toUpperCase())}</span>
-        <span><span class="pro-name">${esc(p.name)}</span>
+        <span class="pro-text"><span class="pro-name">${esc(p.name)}</span>
         ${p.role ? `<span class="pro-role">${esc(p.role)}</span>` : ''}</span>
       </button>`).join('');
     document.querySelectorAll('#services .option').forEach((b) =>
@@ -365,6 +366,7 @@ function hoursChipText() {
       if (!(wh ? wh.closed : new Date(value + 'T12:00:00').getDay() === 0)) { selectedDate = value; break; }
     }
     renderDays();
+    showPage();
     loadSlots();
   } catch (err) {
     $('loading').innerHTML = '<div class="font-display">Barbearia não encontrada</div><p>Confira o link e tente de novo.</p>';
@@ -438,6 +440,9 @@ $('form').addEventListener('submit', async (e) => {
 
 $('againBtn').addEventListener('click', () => {
   slot = null;
+  // limpa os dados do cliente anterior (nome e WhatsApp não ficam expostos)
+  $('clientName').value = '';
+  $('clientWhatsapp').value = '';
   $('clientNotes').value = '';
   $('notesCount').textContent = '0/300';
   hideError($('formError'));

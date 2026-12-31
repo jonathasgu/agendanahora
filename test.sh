@@ -335,7 +335,10 @@ if (s.maps_url !== '$MAPS_URL') {
 # página pública: endereço é link clicável para a rota, em nova aba
 curl -sf "$BASE/barbearia-do-ze" > "$TMP/agendar-maps.html" || fail "HTML página pública (maps)"
 grep -q 'id="mapsLink"' "$TMP/agendar-maps.html" || fail "link de rota na página pública"
-grep -q 'Ver rota no Google Maps' "$TMP/agendar-maps.html" || fail "texto da rota na página pública"
+# só o botão azul com o endereço do dono, sem chip duplicado e sem escrever "rota"
+grep -q 'id="mapsLabel"' "$TMP/agendar-maps.html" || fail "botão azul com o endereço na página pública"
+grep -q 'Ver rota no Google Maps' "$TMP/agendar-maps.html" && fail "botão do cliente não deveria escrever rota"
+grep -q 'addressChip' "$TMP/agendar-maps.html" && fail "chip de endereço duplicado na página pública"
 grep -q 'shop.maps_url' "$TMP/agendar-maps.html" || fail "página pública usa o maps_url da API"
 # painel do dono: prévia/link de teste da rota ao digitar o endereço
 curl -sf "$BASE/painel" > "$TMP/painel-maps.html" || fail "HTML painel (maps)"
@@ -633,6 +636,47 @@ grep -q 'id="doneMapsLink"' "$TMP/agendar-final.html" || fail "rota na confirma�
 grep -q 'fonts.googleapis.com' "$TMP/agendar-final.html" || fail "fontes Archivo/Bebas na página"
 curl -sf "$BASE/" | grep -q 'Seu cliente agenda sozinho' || fail "hero da landing"
 curl -sf "$BASE/" | grep -q 'Como funciona' || fail "como funciona na landing"
+
+echo "38) Revisão 31/12: painel atualiza sozinho, validações da prévia, logo centralizada sem clique pro cliente"
+curl -sf "$BASE/painel" > "$TMP/painel-38.html" || fail "HTML painel (38)"
+curl -sf "$BASE/barbearia-do-ze" > "$TMP/agendar-38.html" || fail "HTML página pública (38)"
+curl -sf "$BASE/style.css" > "$TMP/style-38.css" || fail "style.css (38)"
+# agenda do dono atualiza automaticamente (polling + foco), com aviso de novo agendamento
+grep -q 'startAgendaAutoRefresh' "$TMP/painel-38.html" || fail "atualização automática da agenda"
+grep -q 'setInterval(refreshAgendaAuto, 25000)' "$TMP/painel-38.html" || fail "polling da agenda"
+grep -q 'visibilitychange' "$TMP/painel-38.html" || fail "atualizar ao voltar o foco"
+grep -q 'Novo agendamento:' "$TMP/painel-38.html" || fail "aviso de novo agendamento"
+grep -q 'agendaUserBusy' "$TMP/painel-38.html" || fail "não atualizar por cima de edição aberta"
+# painel deslogado não mostra a casca vazia antes do login
+grep -q 'id="painelShell" style="display:none"' "$TMP/painel-38.html" || fail "casca do painel escondida até confirmar sessão"
+grep -q 'Abrindo seu painel' "$TMP/painel-38.html" || fail "carregamento do painel"
+# prévia valida Instagram/WhatsApp igual ao servidor (sem botão quebrado)
+grep -q 'normalizeInstagramClient' "$TMP/painel-38.html" || fail "prévia valida Instagram"
+grep -q 'normalizeWhatsappClient' "$TMP/painel-38.html" || fail "prévia valida WhatsApp com DDD"
+grep -q 'Informe o número com DDD, ex.: 62 99999-1234' "$TMP/painel-38.html" || fail "erro claro de WhatsApp sem DDD"
+# WhatsApp do estabelecimento sem DDD é recusado pelo servidor também
+CODE=$(curl -s -o "$TMP/whats-sem-ddd.json" -w '%{http_code}' -b "$TMP/cookies.txt" -X PUT "$BASE/api/painel/profile" \
+  -H 'Content-Type: application/json' -d '{"whatsapp":"99999-1234"}')
+[ "$CODE" = "400" ] || fail "whatsapp sem DDD retornou $CODE (esperado 400)"
+grep -q 'com DDD' "$TMP/whats-sem-ddd.json" || fail "mensagem do whatsapp sem DDD"
+# endereço uma vez só na prévia: botão azul com o endereço, sem "Ver rota"
+grep -q 'Ver rota no Google Maps' "$TMP/painel-38.html" && fail "prévia não deveria escrever rota"
+grep -q 'Testar rota no Google Maps' "$TMP/painel-38.html" || fail "botão de testar rota do dono continua"
+# preço zero pede confirmação em dois tempos
+grep -q 'Preço zero — serviço grátis?' "$TMP/painel-38.html" || fail "confirmação de preço zero"
+grep -q 'Sim, é grátis' "$TMP/painel-38.html" || fail "confirmar serviço grátis"
+# paleta marinho sem dizer "o fundo atual"
+grep -q 'O fundo atual' "$TMP/painel-38.html" && fail "descrição da paleta marinho desatualizada"
+# logo centralizada em todas as páginas; na do cliente, sem clique
+grep -q 'grid-template-columns:1fr auto 1fr' "$TMP/style-38.css" || fail "logo centralizada no topo"
+grep -q 'class="logo logo-static"' "$TMP/agendar-38.html" || fail "logo sem clique na página do cliente"
+grep -q '<a class="logo"' "$TMP/agendar-38.html" && fail "logo do cliente não pode ser link"
+# nome longo de profissional não sobrepõe o círculo da inicial
+grep -q 'class="pro-text"' "$TMP/agendar-38.html" || fail "texto do profissional com largura própria"
+grep -q '.pro-text{min-width:0}' "$TMP/style-38.css" || fail "CSS do nome longo do profissional"
+# "Marcar outro horário" limpa nome e WhatsApp do cliente anterior
+grep -q "clientName').value = ''" "$TMP/agendar-38.html" || fail "limpar nome ao marcar outro horário"
+grep -q "clientWhatsapp').value = ''" "$TMP/agendar-38.html" || fail "limpar WhatsApp ao marcar outro horário"
 
 echo ""
 echo "✅ Todos os testes passaram."

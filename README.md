@@ -176,14 +176,17 @@ confirmação, com prévia ao vivo no painel. A escolha fica salva no banco
 (coluna `shops.theme`) e todo o resto do visual se adapta via variáveis CSS,
 mantendo o contraste em qualquer paleta.
 
-Página do cliente: cabeçalho em bloco escuro com faixa (logo ou tesoura, nome
-grande, descrição, chips de endereço clicável e horário com almoço, botões de
-rota/Instagram/WhatsApp com as logos SVG), passos 1–4 numerados (serviços em
+Página do cliente: logo AgendaNaHora centralizada no topo e sem clique (não
+leva o cliente para a landing), cabeçalho em bloco escuro com faixa (logo ou
+tesoura, nome grande, descrição, chip de horário com almoço, botão azul com o
+endereço que o dono colocou abrindo a rota no Google Maps e botões de
+Instagram/WhatsApp com as logos SVG), passos 1–4 numerados (serviços em
 cards multi-seleção com barra de total, profissionais em pílulas com inicial,
 grade de 14 dias + horários com ocupados/bloqueados/passados **riscados** e
 legenda, "Seus dados" com resumo completo e formas de pagamento uma vez só) e
-tela de confirmação com caixa-resumo, valor, formas de pagamento, botão de rota
-com o endereço e link de WhatsApp para remarcar.
+tela de confirmação com caixa-resumo, valor, formas de pagamento, botão azul
+com o endereço abrindo a rota e link de WhatsApp para remarcar ("Marcar outro
+horário" limpa nome e WhatsApp do cliente anterior).
 
 Painel do dono: título "Painel do dono" e sub-abas em pílula (Agenda, Serviços,
 Equipe, Horários, Apresentação). Agenda com Dia/Semana, setas ‹ Hoje ›, "Ir
@@ -201,7 +204,13 @@ paleta de fundo, formas de pagamento em chips salvando na hora e prévia do topo
 da página atualizando ao vivo.
 
 Toda edição abre no lugar do clique, sem janela do navegador; confirmações de
-salvamento aparecem num aviso embaixo que some sozinho em poucos segundos.
+salvamento aparecem num aviso embaixo que some sozinho em poucos segundos. A
+agenda do painel **atualiza sozinha** (a cada 25 segundos e ao voltar o foco
+para a aba): agendamento novo feito pela página pública aparece sem F5, com
+aviso "Novo agendamento: {cliente} às {hora}", sem fechar edição aberta nem
+perder a data/semana selecionada. Instagram/WhatsApp inválidos na Apresentação
+não salvam nem mostram botão quebrado na prévia (WhatsApp precisa de DDD), e
+serviço com preço zero pede confirmação ("serviço grátis?").
 
 **Fuso horário:** todos os cálculos de "agora" (horários de hoje já passados,
 assinatura, bloqueios) usam o fuso da barbearia, **America/Sao_Paulo**,
