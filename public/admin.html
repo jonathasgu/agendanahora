@@ -91,6 +91,16 @@
       <button class="btn" type="submit">Salvar configurações</button>
     </form>
   </div>
+
+  <h2 class="admin-section-title">Backup</h2>
+  <div class="panel-card">
+    <p class="muted" style="font-size:14px;margin-top:0">Todo dia o servidor guarda uma cópia
+      do banco de dados (lojas, agendamentos e assinaturas), mantendo as últimas 14 cópias.
+      Baixe o backup de vez em quando e guarde fora do servidor — é ele que salva o sistema
+      se o servidor tiver um problema sério.</p>
+    <p id="backupInfo" style="font-size:14px">Consultando o último backup…</p>
+    <a class="btn" href="/api/admin/backup/download" download>Baixar backup</a>
+  </div>
 </div>
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
@@ -124,6 +134,23 @@ async function loadOverview() {
   overview = await api('/api/admin/overview');
   renderSummary(); renderShops(); renderPayments(); renderSettings();
   show('adminView');
+  renderBackup();
+}
+function fmtSize(bytes) {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1).replace('.', ',')} MB`;
+}
+async function renderBackup() {
+  try {
+    const backup = await api('/api/admin/backup');
+    $('backupInfo').textContent = backup.latest
+      ? `Último backup: ${fmtDate(backup.latest.date)} · ${fmtSize(backup.latest.size_bytes)}`
+        + ` · ${backup.count} ${backup.count === 1 ? 'cópia guardada' : 'cópias guardadas'} (mantém as últimas ${backup.keep}).`
+      : 'Nenhum backup ainda — o primeiro é gerado ao baixar ou na próxima virada do dia.';
+  } catch {
+    $('backupInfo').textContent = 'Não foi possível consultar o backup agora.';
+  }
 }
 async function boot() {
   try {

@@ -325,4 +325,6 @@ if (semServicos.length) {
   } catch (err) { db.exec('ROLLBACK'); throw err; }
 }
 
+// Caminho do arquivo do banco (usado pelo backup diário no server.js).
+db.dbPath = DB_PATH;
 module.exports = db;

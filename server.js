@@ -601,6 +601,54 @@ const freeSlots = (shop, professionalId, durationMin, date, excludeAppointmentId
   slotGrid(shop, professionalId, durationMin, date, excludeAppointmentId)
     .grid.filter((g) => g.available).map((g) => g.time);
 
+// ---------- backup diário do banco ----------
+// Cópia consistente do SQLite (VACUUM INTO) numa pasta "backups" ao lado do
+// arquivo do banco — em produção, /data/backups/. Um arquivo por dia
+// (agendanahora-AAAA-MM-DD.db, data no fuso da loja), mantendo os últimos 14.
+// Roda ao subir o servidor e a cada 24h; erro de backup só loga, nunca derruba.
+const BACKUP_KEEP = 14;
+const backupDir = () => path.join(path.dirname(db.dbPath), 'backups');
+const backupName = (date) => `agendanahora-${date}.db`;
+function listBackups() {
+  try {
+    return fs.readdirSync(backupDir())
+      .filter((name) => /^agendanahora-\d{4}-\d{2}-\d{2}\.db$/.test(name))
+      .sort()
+      .reverse() // mais recente primeiro (o nome começa com a data)
+      .map((name) => {
+        const file = path.join(backupDir(), name);
+        const stat = fs.statSync(file);
+        return { name, file, date: name.slice(13, 23), size_bytes: stat.size, modified_at: stat.mtime.toISOString() };
+      });
+  } catch { return []; }
+}
+function pruneBackups() {
+  for (const old of listBackups().slice(BACKUP_KEEP)) {
+    try { fs.unlinkSync(old.file); } catch (err) { console.error('Erro ao apagar backup antigo:', err.message); }
+  }
+}
+// Garante o backup de hoje (não refaz se já existir) e devolve o mais recente.
+function ensureDailyBackup() {
+  const dir = backupDir();
+  fs.mkdirSync(dir, { recursive: true });
+  const dest = path.join(dir, backupName(todayInShopTz()));
+  if (!fs.existsSync(dest)) {
+    // VACUUM INTO não sobrescreve: grava num temporário e renomeia, para um
+    // backup interrompido no meio nunca passar por backup válido do dia.
+    const tmp = `${dest}.tmp-${process.pid}`;
+    try { fs.unlinkSync(tmp); } catch { /* não existia */ }
+    db.exec(`VACUUM INTO '${tmp.replace(/'/g, "''")}'`);
+    fs.renameSync(tmp, dest);
+    console.log(`Backup do banco criado: ${dest}`);
+  }
+  pruneBackups();
+  return listBackups()[0] || null;
+}
+function runDailyBackup() {
+  try { ensureDailyBackup(); }
+  catch (err) { console.error('Erro no backup diário do banco:', err.message); }
+}
+
 // ---------- rotas ----------
 // Tentativas de login do administrador por endereço (proteção força bruta).
 const adminLoginAttempts = new Map();
@@ -718,6 +766,38 @@ const server = http.createServer(async (req, res) => {
           shops: list,
           payments: db.prepare('SELECT * FROM payments ORDER BY id DESC LIMIT 50').all(),
         });
+      }
+
+      // Backup do banco: informações do último backup diário e download do
+      // arquivo .db mais recente (gera o de hoje na hora se ainda não houver
+      // nenhum). Só com sessão de administrador, como o resto desta API.
+      if (req.method === 'GET' && p === '/api/admin/backup') {
+        const backups = listBackups();
+        const latest = backups[0] || null;
+        return sendJson(res, 200, {
+          keep: BACKUP_KEEP,
+          count: backups.length,
+          latest: latest
+            ? { name: latest.name, date: latest.date, size_bytes: latest.size_bytes, modified_at: latest.modified_at }
+            : null,
+        });
+      }
+      if (req.method === 'GET' && p === '/api/admin/backup/download') {
+        let latest = listBackups()[0] || null;
+        if (!latest) {
+          try { latest = ensureDailyBackup(); }
+          catch (err) {
+            console.error('Erro ao gerar backup para download:', err.message);
+            return sendJson(res, 500, { error: 'Não foi possível gerar o backup agora. Tente de novo.' });
+          }
+        }
+        if (!latest) return sendJson(res, 500, { error: 'Nenhum backup disponível.' });
+        res.writeHead(200, {
+          'Content-Type': 'application/vnd.sqlite3',
+          'Content-Length': latest.size_bytes,
+          'Content-Disposition': `attachment; filename="${latest.name}"`,
+        });
+        return fs.createReadStream(latest.file).pipe(res);
       }
 
       if (req.method === 'PUT' && p === '/api/admin/settings') {
@@ -1541,4 +1621,7 @@ server.listen(PORT, () => {
   setInterval(() => {
     processBillingAll().catch((err) => console.error('Erro no motor de cobrança:', err.message));
   }, 60 * 60 * 1000).unref();
+  // backup diário do banco: garante o de hoje ao subir e repete a cada 24h
+  runDailyBackup();
+  setInterval(runDailyBackup, 24 * 60 * 60 * 1000).unref();
 });
