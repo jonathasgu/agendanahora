@@ -1124,6 +1124,67 @@ curl -sf -X POST "$BASE/api/webhooks/pagamento" -H 'Content-Type: application/js
 curl -sf "$BASE/api/shop/assinatura-teste" | grep -q '"active":true' \
   || fail "página reativada após pagar nova cobrança Pix"
 
+echo "58) Mercado Pago: config, cartão por token e assinatura do webhook (sem rede)"
+# Campos seguros do MP no cadastro/painel e SDK no app.js
+for TRECHO in 'mpCardNumber' 'mpCardExpiry' 'mpCardCvv' 'providerName'; do
+  grep -q "$TRECHO" public/criar-conta.html || fail "criar-conta sem campo seguro MP: $TRECHO"
+done
+for TRECHO in 'mpNewCardNumber' 'mpNewCardExpiry' 'mpNewCardCvv'; do
+  grep -q "$TRECHO" public/painel.html || fail "painel sem campo seguro MP: $TRECHO"
+done
+grep -q 'sdk.mercadopago.com/js/v2' public/app.js || fail "app.js sem SDK do Mercado Pago"
+grep -q 'createCardToken' public/app.js || fail "app.js sem tokenização do Mercado Pago"
+# Módulo de pagamento com credenciais fictícias: nada vai para a rede aqui,
+# só config/validação local e a matemática da assinatura do webhook.
+PAYMENT_PROVIDER=mercadopago PAYMENT_ACCESS_TOKEN=token-de-teste \
+PAYMENT_PUBLIC_KEY=publica-de-teste PAYMENT_WEBHOOK_SECRET=segredo-de-teste \
+PAYMENT_ENV=test node -e "
+const crypto = require('node:crypto');
+const payments = require('./src/payments');
+const cfg = payments.paymentConfig();
+if (cfg.provider !== 'mercadopago' || cfg.simulated !== false
+    || cfg.public_key !== 'publica-de-teste'
+    || cfg.requires_holder_cpf !== true || cfg.requires_holder_postal_code !== false) {
+  console.error('config MP:', JSON.stringify(cfg)); process.exit(1);
+}
+const ok = payments.validateCard(
+  { token: 'tok123', holder_name: 'JOSE TESTE', cpf: '12345678909', last4: '5682' },
+  '2027-01-01');
+if (ok.error || ok.card.token !== 'tok123' || ok.card.last4 !== '5682') {
+  console.error('cartão por token deveria validar:', JSON.stringify(ok)); process.exit(1);
+}
+const semCpf = payments.validateCard(
+  { token: 'tok123', holder_name: 'JOSE TESTE' }, '2027-01-01');
+if (!semCpf.error) { console.error('MP sem CPF deveria recusar'); process.exit(1); }
+const numeroCru = payments.validateCard(
+  { number: '4235 6477 2802 5682', holder_name: 'JOSE TESTE', expiry: '11/30',
+    cvv: '123', cpf: '12345678909' }, '2027-01-01');
+if (!numeroCru.error) {
+  console.error('MP não aceita número cru, só token dos campos seguros'); process.exit(1);
+}
+const ts = '1742505638683';
+const manifest = 'id:abc123;request-id:req-1;ts:' + ts + ';';
+const v1 = crypto.createHmac('sha256', 'segredo-de-teste').update(manifest).digest('hex');
+const req = { headers: { 'x-signature': 'ts=' + ts + ',v1=' + v1, 'x-request-id': 'req-1' } };
+const query = new URLSearchParams('data.id=ABC123&type=payment');
+if (!payments.verifyWebhook(req, query)) {
+  console.error('assinatura válida do webhook MP foi recusada'); process.exit(1);
+}
+const adulterado = { headers: { 'x-signature': 'ts=' + ts + ',v1=' + '0'.repeat(64),
+  'x-request-id': 'req-1' } };
+if (payments.verifyWebhook(adulterado, query)) {
+  console.error('assinatura adulterada do webhook MP foi aceita'); process.exit(1);
+}
+" || fail "Mercado Pago: config/token/webhook"
+# Credencial incompleta: continua simulado e avisa o que falta
+PAYMENT_PROVIDER=mercadopago PAYMENT_ACCESS_TOKEN=token-de-teste node -e "
+const cfg = require('./src/payments').paymentConfig();
+if (cfg.simulated !== true || !String(cfg.config_error).includes('PAYMENT_PUBLIC_KEY')) {
+  console.error('config incompleta deveria simular avisando:', JSON.stringify(cfg));
+  process.exit(1);
+}
+" 2>/dev/null || fail "Mercado Pago incompleto cai para simulado com aviso"
+
 echo "50) Força bruta no login do admin trava após 5 senhas erradas (429)"
 for i in 1 2 3 4 5; do
   curl -s -o /dev/null -X POST "$BASE/api/admin/login" -H 'Content-Type: application/json' \

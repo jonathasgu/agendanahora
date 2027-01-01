@@ -256,11 +256,22 @@ db.trialAlreadyUsed = trialAlreadyUsed;
 for (const [col, ddl] of [
   ['billing_plan', "TEXT NOT NULL DEFAULT 'mensal'"], // mensal | anual (escolhido no cadastro)
   ['billing_method', "TEXT NOT NULL DEFAULT 'cartao'"], // cartao | pix (pix só após a 1ª paga)
-  ['card_token', 'TEXT'],          // token do provedor (Asaas) ou simulado
+  ['card_token', 'TEXT'],          // referência do cartão no provedor (MP: id do cartão salvo; Asaas: token) ou simulado
   ['card_brand', 'TEXT'],          // bandeira (Visa, Mastercard...)
   ['card_last4', 'TEXT'],          // só os 4 últimos dígitos, para exibir mascarado
   ['card_holder_name', 'TEXT'],
   ['provider_customer_id', 'TEXT'],
+  // Mercado Pago (provedor principal): de qual provedor é o cartão guardado,
+  // id do cartão salvo, bandeira p/ cobrança e identificadores da cadeia de
+  // cobranças recorrentes (reference/network). payer_cpf é o CPF do titular,
+  // exigido pelo MP para gerar a cobrança Pix. Número de cartão: NUNCA.
+  ['payment_provider', 'TEXT'],    // mercadopago | asaas | simulado
+  ['provider_card_id', 'TEXT'],
+  ['card_payment_method_id', 'TEXT'],
+  ['payer_cpf', 'TEXT'],
+  ['provider_reference_id', 'TEXT'],
+  ['provider_network_transaction_id', 'TEXT'],
+  ['provider_network_link_id', 'TEXT'],
   ['subscription_cancelled_at', 'TEXT'], // cancelou: não cobra mais; vale até o fim do período
   ['first_payment_at', 'TEXT'],    // quando a primeira mensalidade foi paga
 ])

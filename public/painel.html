@@ -294,21 +294,24 @@
       <form id="cardForm">
         <div class="field"><label for="newCardNumber">Número do cartão</label>
           <input id="newCardNumber" required inputmode="numeric" autocomplete="cc-number"
-            placeholder="0000 0000 0000 0000" maxlength="23"></div>
+            placeholder="0000 0000 0000 0000" maxlength="23">
+          <div class="mp-field" id="mpNewCardNumber" style="display:none"></div></div>
         <div class="field"><label for="newCardHolder">Nome impresso no cartão</label>
           <input id="newCardHolder" required autocomplete="cc-name" placeholder="Ex.: JOSE DA SILVA"></div>
         <div class="form-grid">
           <div class="field"><label for="newCardExpiry">Validade (MM/AA)</label>
             <input id="newCardExpiry" required inputmode="numeric" autocomplete="cc-exp"
-              placeholder="MM/AA" maxlength="5"></div>
+              placeholder="MM/AA" maxlength="5">
+            <div class="mp-field" id="mpNewCardExpiry" style="display:none"></div></div>
           <div class="field"><label for="newCardCvv">CVV</label>
             <input id="newCardCvv" required inputmode="numeric" autocomplete="cc-csc"
-              placeholder="3 dígitos atrás do cartão" maxlength="4"></div>
+              placeholder="3 dígitos atrás do cartão" maxlength="4">
+            <div class="mp-field" id="mpNewCardCvv" style="display:none"></div></div>
         </div>
         <div class="form-grid" id="newCardHolderInfo" style="display:none">
           <div class="field"><label for="newCardCpf">CPF do titular</label>
             <input id="newCardCpf" inputmode="numeric" placeholder="000.000.000-00" maxlength="14"></div>
-          <div class="field"><label for="newCardCep">CEP do titular</label>
+          <div class="field" id="newCardCepField"><label for="newCardCep">CEP do titular</label>
             <input id="newCardCep" inputmode="numeric" autocomplete="postal-code"
               placeholder="00000-000" maxlength="9"></div>
         </div>
@@ -1430,25 +1433,45 @@ $('newCardExpiry').addEventListener('input', (e) => {
   e.target.value = d.length > 2 ? d.slice(0, 2) + '/' + d.slice(2) : d;
 });
 $('newCardCvv').addEventListener('input', (e) => { e.target.value = onlyDigitsPainel(e.target.value, 4); });
-api('/api/billing/config').then((cfg) => {
-  if (cfg.requires_holder_info) {
+let mpCardPainel = null; // campos seguros do Mercado Pago (modo real)
+api('/api/billing/config').then(async (cfg) => {
+  if (cfg.requires_holder_cpf) {
     $('newCardHolderInfo').style.display = 'grid';
     $('newCardCpf').required = true;
-    $('newCardCep').required = true;
+    if (cfg.requires_holder_postal_code) $('newCardCep').required = true;
+    else $('newCardCepField').style.display = 'none';
   }
-}).catch(() => {});
+  mpCardPainel = await setupMercadoPagoCardFields(cfg, {
+    number: 'newCardNumber', expiry: 'newCardExpiry', cvv: 'newCardCvv',
+    mpNumber: 'mpNewCardNumber', mpExpiry: 'mpNewCardExpiry', mpCvv: 'mpNewCardCvv',
+  });
+}).catch((err) => {
+  if (err && err.message && err.message.includes('Mercado Pago')) {
+    const status = $('cardStatus');
+    status.textContent = err.message;
+    status.className = 'save-status err';
+  }
+});
 $('cardForm').addEventListener('submit', async (e) => {
   e.preventDefault();
   const status = $('cardStatus');
   try {
-    const r = await api('/api/painel/assinatura/trocar-cartao', { method: 'POST', body: { card: {
-      number: $('newCardNumber').value,
-      holder_name: $('newCardHolder').value,
-      expiry: $('newCardExpiry').value,
-      cvv: $('newCardCvv').value,
-      cpf: $('newCardCpf').value || undefined,
-      postal_code: $('newCardCep').value || undefined,
-    }}});
+    // Mercado Pago real: tokeniza nos campos seguros (o número do cartão
+    // nunca passa pelo nosso servidor). Simulado/Asaas: campos comuns.
+    const card = mpCardPainel
+      ? { ...(await mpCardPainel.tokenize($('newCardHolder').value, $('newCardCpf').value)),
+          holder_name: $('newCardHolder').value,
+          cpf: $('newCardCpf').value || undefined }
+      : {
+          number: $('newCardNumber').value,
+          holder_name: $('newCardHolder').value,
+          expiry: $('newCardExpiry').value,
+          cvv: $('newCardCvv').value,
+          cpf: $('newCardCpf').value || undefined,
+          postal_code: $('newCardCep').value || undefined,
+        };
+    const r = await api('/api/painel/assinatura/trocar-cartao',
+      { method: 'POST', body: { card } });
     status.textContent = r.charge_status === 'pago'
       ? 'Cartão salvo e pagamento aprovado! Assinatura ativa.'
       : r.charge_status === 'recusado'

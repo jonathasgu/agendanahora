@@ -80,3 +80,79 @@ function paymentLabel(methods) {
   if (list.length === 1) return `só ${list[0]}`;
   return `${list.slice(0, -1).join(', ')} e ${list[list.length - 1]}`;
 }
+
+// ---------- Cartão no Mercado Pago (campos seguros) ----------
+// No modo real do Mercado Pago, número/validade/CVV são digitados em
+// iframes do próprio Mercado Pago (MercadoPago.js): nosso servidor recebe
+// só um token de uso único, nunca o número do cartão. No modo simulado ou
+// Asaas, retorna null e o formulário usa os campos comuns.
+// ids: { number, expiry, cvv } inputs comuns; { mpNumber, mpExpiry, mpCvv }
+// divs onde os campos seguros são montados.
+async function setupMercadoPagoCardFields(cfg, ids) {
+  if (!cfg || cfg.provider !== 'mercadopago' || !cfg.public_key) return null;
+  if (!window.MercadoPago) {
+    await new Promise((resolve, reject) => {
+      const script = document.createElement('script');
+      script.src = 'https://sdk.mercadopago.com/js/v2';
+      script.onload = resolve;
+      script.onerror = () => reject(new Error(
+        'Não foi possível carregar os campos seguros do Mercado Pago. Confira sua conexão e recarregue a página.'));
+      document.head.appendChild(script);
+    });
+  }
+  const mp = new window.MercadoPago(cfg.public_key, { locale: 'pt-BR' });
+  const rootStyle = getComputedStyle(document.documentElement);
+  const fieldStyle = {
+    fontSize: '16px',
+    fontFamily: "'Archivo', system-ui, sans-serif",
+    color: rootStyle.getPropertyValue('--text').trim() || '#111',
+    placeholderColor: rootStyle.getPropertyValue('--placeholder').trim() || '#888',
+  };
+  const mount = (type, inputId, containerId, placeholder) => {
+    const input = document.getElementById(inputId);
+    const container = document.getElementById(containerId);
+    const field = mp.fields.create(type, { placeholder, style: fieldStyle });
+    field.mount(containerId);
+    input.style.display = 'none';
+    input.required = false;
+    container.style.display = 'block';
+    const label = document.querySelector(`label[for="${inputId}"]`);
+    if (label) label.removeAttribute('for');
+    return field;
+  };
+  const numberField = mount('cardNumber', ids.number, ids.mpNumber, '0000 0000 0000 0000');
+  mount('expirationDate', ids.expiry, ids.mpExpiry, 'MM/AA');
+  mount('securityCode', ids.cvv, ids.mpCvv, '3 dígitos atrás do cartão');
+  let brand = null;
+  numberField.on('binChange', async (event) => {
+    brand = null;
+    const bin = event && event.bin;
+    if (!bin || bin.length < 6) return;
+    try {
+      const methods = await mp.getPaymentMethods({ bin });
+      const first = methods && methods.results && methods.results[0];
+      if (first) brand = first.name || first.id || null;
+    } catch { /* bandeira é só exibição; o servidor confirma ao salvar */ }
+  });
+  return {
+    async tokenize(holderName, cpf) {
+      let token;
+      try {
+        token = await mp.fields.createCardToken({
+          cardholderName: holderName,
+          identificationType: 'CPF',
+          identificationNumber: String(cpf || '').replace(/\D/g, ''),
+        });
+      } catch {
+        throw new Error('Confira os dados do cartão (número, validade, CVV e CPF do titular) e tente de novo.');
+      }
+      if (!token || !token.id)
+        throw new Error('Não foi possível validar o cartão. Confira os dados e tente de novo.');
+      return {
+        token: token.id,
+        last4: token.last_four_digits || undefined,
+        brand: brand || undefined,
+      };
+    },
+  };
+}

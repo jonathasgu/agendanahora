@@ -177,7 +177,8 @@ function validateLogo(value) {
 // no cartão no fim do teste. Depois da primeira mensalidade paga, ela pode
 // trocar as próximas para cobrança Pix gerada (QR Code + copia e cola a
 // cada vencimento — não é Pix Automático/débito direto). Quem guarda e
-// cobra o cartão é o provedor (Asaas); sem chaves, roda em modo simulado.
+// cobra o cartão é o provedor (Mercado Pago; Asaas é alternativa);
+// sem credenciais, roda em modo simulado.
 // Ver src/payments.js e o README.
 function subscriptionActive(shop) {
   const status = effectivePlanStatus(shop);
@@ -400,7 +401,16 @@ function applyPaidCharge(shop, charge) {
   recordChargePayment(shop, charge, paidUntil);
   return paidUntil;
 }
-async function attemptCardCharge(shop) {
+async function attemptCardCharge(shop, { automatic = false } = {}) {
+  // Cobrança automática não duplica: se já há uma cobrança de cartão
+  // pendente (ex.: Mercado Pago processando), espera o webhook resolver.
+  // Tentativa manual (botão/troca de cartão) continua podendo tentar.
+  if (automatic) {
+    const pending = db.prepare(
+      "SELECT * FROM charges WHERE shop_id = ? AND kind = 'cartao' AND status = 'pendente' ORDER BY id DESC"
+    ).get(shop.id);
+    if (pending) return pending;
+  }
   const plan = billingPlan(shop);
   const amount = planPriceCents(shop);
   const dueDate = nextChargeAt(shop) || todayInShopTz();
@@ -409,17 +419,37 @@ async function attemptCardCharge(shop) {
      VALUES (?, 'cartao', ?, ?, 'pendente', ?, ?)`
   ).run(shop.id, plan, amount, dueDate, nowTimestampShopTz());
   const charge = db.prepare('SELECT * FROM charges WHERE id = ?').get(info.lastInsertRowid);
-  if (!shop.card_token) {
+  if (!shop.card_token && !shop.provider_card_id) {
     db.prepare("UPDATE charges SET status = 'recusado', detail = ? WHERE id = ?")
       .run('Sem cartão cadastrado para cobrar.', charge.id);
     db.prepare("UPDATE shops SET plan_status = 'vencido' WHERE id = ?").run(shop.id);
     return { ...charge, status: 'recusado' };
   }
+  const sequence = db.prepare(
+    "SELECT COUNT(*) AS n FROM charges WHERE shop_id = ? AND kind = 'cartao' AND status = 'pago'"
+  ).get(shop.id).n + 1;
   const result = await payments.chargeCard(shop, {
     amountCents: amount,
     dueDate,
     description: `AgendaNaHora — assinatura ${BILLING_PLANS[plan].label.toLowerCase()} (${shop.slug})`,
+    chargeId: charge.id,
+    plan,
+    sequence,
   });
+  // Identificadores da cadeia recorrente (Mercado Pago): guarda os da
+  // primeira cobrança aprovada e mantém nas próximas.
+  if (result.provider_reference_id || result.provider_network_transaction_id
+      || result.provider_network_link_id) {
+    db.prepare(
+      `UPDATE shops SET
+         provider_reference_id = COALESCE(provider_reference_id, ?),
+         provider_network_transaction_id = COALESCE(provider_network_transaction_id, ?),
+         provider_network_link_id = COALESCE(provider_network_link_id, ?)
+       WHERE id = ?`
+    ).run(result.provider_reference_id || null,
+          result.provider_network_transaction_id || null,
+          result.provider_network_link_id || null, shop.id);
+  }
   db.prepare('UPDATE charges SET status = ?, provider_charge_id = ?, detail = ? WHERE id = ?')
     .run(result.status, result.provider_charge_id, result.detail || null, charge.id);
   const updated = { ...charge, status: result.status, provider_charge_id: result.provider_charge_id };
@@ -436,20 +466,31 @@ async function generatePixCharge(shop) {
   const cycleDue = shop.paid_until ? addDaysIso(shop.paid_until, 1) : todayInShopTz();
   const tomorrow = addDaysIso(todayInShopTz(), 1);
   const dueDate = cycleDue > tomorrow ? cycleDue : tomorrow;
-  const result = await payments.createPixCharge(shop, {
-    amountCents: amount,
-    dueDate,
-    description: `AgendaNaHora — assinatura ${BILLING_PLANS[plan].label.toLowerCase()} (${shop.slug})`,
-  });
   const info = db.prepare(
-    `INSERT INTO charges (shop_id, kind, plan, amount_cents, status, provider_charge_id,
-       pix_payload, pix_qr_image, due_date, detail, created_at)
-     VALUES (?, 'pix', ?, ?, 'pendente', ?, ?, ?, ?, ?, ?)`
-  ).run(shop.id, plan, amount, result.provider_charge_id, result.pix_payload,
-        result.pix_qr_image, dueDate,
+    `INSERT INTO charges (shop_id, kind, plan, amount_cents, status, due_date, created_at)
+     VALUES (?, 'pix', ?, ?, 'pendente', ?, ?)`
+  ).run(shop.id, plan, amount, dueDate, nowTimestampShopTz());
+  const chargeId = info.lastInsertRowid;
+  let result;
+  try {
+    result = await payments.createPixCharge(shop, {
+      amountCents: amount,
+      dueDate,
+      description: `AgendaNaHora — assinatura ${BILLING_PLANS[plan].label.toLowerCase()} (${shop.slug})`,
+      chargeId,
+    });
+  } catch (err) {
+    db.prepare("UPDATE charges SET status = 'recusado', detail = ? WHERE id = ?")
+      .run(`Não foi possível gerar a cobrança Pix: ${err.message}`, chargeId);
+    throw err;
+  }
+  db.prepare(
+    `UPDATE charges SET provider_charge_id = ?, pix_payload = ?, pix_qr_image = ?, detail = ?
+     WHERE id = ?`
+  ).run(result.provider_charge_id, result.pix_payload, result.pix_qr_image,
         result.simulated ? 'Cobrança Pix de simulação (sem pagamento real).' : null,
-        nowTimestampShopTz());
-  return db.prepare('SELECT * FROM charges WHERE id = ?').get(info.lastInsertRowid);
+        chargeId);
+  return db.prepare('SELECT * FROM charges WHERE id = ?').get(chargeId);
 }
 async function processBilling(shop) {
   if (!shop || billingInFlight.has(shop.id)) return shop;
@@ -472,7 +513,7 @@ async function processBilling(shop) {
     const renewalDue = fresh.plan_status === 'ativo'
       && fresh.paid_until && fresh.paid_until < today;
     if (trialEnded || (renewalDue && billingMethod(fresh) === 'cartao')) {
-      await attemptCardCharge(fresh);
+      await attemptCardCharge(fresh, { automatic: true });
     } else if (fresh.plan_status === 'ativo' && billingMethod(fresh) === 'pix'
         && fresh.paid_until && fresh.paid_until <= today) {
       // chegou o dia: gera a cobrança Pix do ciclo (se ainda não houver uma
@@ -822,9 +863,9 @@ const server = http.createServer(async (req, res) => {
     // confirmado/recusado). No modo simulado, este é o endpoint de simulação:
     // POST { provider_charge_id, status: 'pago' } confirma um Pix de teste.
     if (req.method === 'POST' && p === '/api/webhooks/pagamento') {
-      if (!payments.verifyWebhook(req))
+      if (!payments.verifyWebhook(req, url.searchParams))
         return sendJson(res, 401, { error: 'Webhook não autorizado.' });
-      const event = payments.parseWebhookEvent(await readBody(req));
+      const event = await payments.resolveWebhookEvent(await readBody(req), url.searchParams);
       if (!event) return sendJson(res, 200, { ok: true, ignored: true });
       const charge = db.prepare('SELECT * FROM charges WHERE provider_charge_id = ?')
         .get(event.provider_charge_id);
@@ -832,11 +873,24 @@ const server = http.createServer(async (req, res) => {
       if (charge.status === 'pago') return sendJson(res, 200, { ok: true, already_paid: true });
       const shop = db.prepare('SELECT * FROM shops WHERE id = ?').get(charge.shop_id);
       if (!shop) return sendJson(res, 200, { ok: true, ignored: true });
+      if (event.provider_reference_id || event.provider_network_transaction_id
+          || event.provider_network_link_id) {
+        db.prepare(
+          `UPDATE shops SET
+             provider_reference_id = COALESCE(provider_reference_id, ?),
+             provider_network_transaction_id = COALESCE(provider_network_transaction_id, ?),
+             provider_network_link_id = COALESCE(provider_network_link_id, ?)
+           WHERE id = ?`
+        ).run(event.provider_reference_id || null,
+              event.provider_network_transaction_id || null,
+              event.provider_network_link_id || null, shop.id);
+      }
       if (event.status === 'pago') {
         const paidUntil = applyPaidCharge(shop, charge);
         return sendJson(res, 200, { ok: true, paid_until: paidUntil });
       }
-      db.prepare('UPDATE charges SET status = ? WHERE id = ?').run(event.status, charge.id);
+      db.prepare('UPDATE charges SET status = ?, detail = COALESCE(?, detail) WHERE id = ?')
+        .run(event.status, event.detail || null, charge.id);
       if (event.status === 'recusado' && charge.kind === 'cartao')
         db.prepare("UPDATE shops SET plan_status = 'vencido' WHERE id = ?").run(shop.id);
       return sendJson(res, 200, { ok: true });
@@ -913,11 +967,14 @@ const server = http.createServer(async (req, res) => {
         info = db.prepare(
           `INSERT INTO shops (name, slug, email, password_hash, plan_status, trial_ends_at,
              whatsapp, owner_phone, billing_plan, billing_method, card_token, card_brand,
-             card_last4, card_holder_name, provider_customer_id)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'cartao', ?, ?, ?, ?, ?)`
+             card_last4, card_holder_name, provider_customer_id, payment_provider,
+             provider_card_id, card_payment_method_id, payer_cpf)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'cartao', ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         ).run(name, finalSlug, cleanEmail, hashPassword(password), planStatus, trialEnds,
               ownerPhone, ownerPhone, plan, registered.card_token, registered.card_brand,
-              registered.card_last4, registered.card_holder_name, registered.provider_customer_id);
+              registered.card_last4, registered.card_holder_name, registered.provider_customer_id,
+              registered.payment_provider, registered.provider_card_id,
+              registered.card_payment_method_id, registered.payer_cpf);
       } catch (err) {
         // corrida entre a checagem e o índice único do banco
         if (/owner_phone/.test(err.message))
@@ -1326,9 +1383,15 @@ const server = http.createServer(async (req, res) => {
         }
         db.prepare(
           `UPDATE shops SET card_token = ?, card_brand = ?, card_last4 = ?,
-             card_holder_name = ?, provider_customer_id = ? WHERE id = ?`
+             card_holder_name = ?, provider_customer_id = ?, payment_provider = ?,
+             provider_card_id = ?, card_payment_method_id = ?, payer_cpf = ?,
+             provider_reference_id = NULL, provider_network_transaction_id = NULL,
+             provider_network_link_id = NULL
+           WHERE id = ?`
         ).run(registered.card_token, registered.card_brand, registered.card_last4,
-              registered.card_holder_name, registered.provider_customer_id, shop.id);
+              registered.card_holder_name, registered.provider_customer_id,
+              registered.payment_provider, registered.provider_card_id,
+              registered.card_payment_method_id, registered.payer_cpf, shop.id);
         shop = db.prepare('SELECT * FROM shops WHERE id = ?').get(shop.id);
         // assinatura vencida pagando no cartão: já tenta cobrar com o novo
         let charge = null;

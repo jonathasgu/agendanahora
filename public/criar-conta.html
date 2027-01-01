@@ -57,25 +57,29 @@
         real acontece; cartão terminado em 0002 é recusado na cobrança, para você testar.</span></p>
       <div class="field"><label for="cardNumber">Número do cartão</label>
         <input id="cardNumber" required inputmode="numeric" autocomplete="cc-number"
-          placeholder="0000 0000 0000 0000" maxlength="23"></div>
+          placeholder="0000 0000 0000 0000" maxlength="23">
+        <div class="mp-field" id="mpCardNumber" style="display:none"></div></div>
       <div class="field"><label for="cardHolder">Nome impresso no cartão</label>
         <input id="cardHolder" required autocomplete="cc-name" placeholder="Ex.: JOSE DA SILVA"></div>
       <div class="form-grid">
         <div class="field"><label for="cardExpiry">Validade (MM/AA)</label>
           <input id="cardExpiry" required inputmode="numeric" autocomplete="cc-exp"
-            placeholder="MM/AA" maxlength="5"></div>
+            placeholder="MM/AA" maxlength="5">
+          <div class="mp-field" id="mpCardExpiry" style="display:none"></div></div>
         <div class="field"><label for="cardCvv">CVV</label>
           <input id="cardCvv" required inputmode="numeric" autocomplete="cc-csc"
-            placeholder="3 dígitos atrás do cartão" maxlength="4"></div>
+            placeholder="3 dígitos atrás do cartão" maxlength="4">
+          <div class="mp-field" id="mpCardCvv" style="display:none"></div></div>
       </div>
       <div class="form-grid" id="holderInfoFields" style="display:none">
         <div class="field"><label for="cardCpf">CPF do titular</label>
           <input id="cardCpf" inputmode="numeric" placeholder="000.000.000-00" maxlength="14"></div>
-        <div class="field"><label for="cardCep">CEP do titular</label>
+        <div class="field" id="cardCepField"><label for="cardCep">CEP do titular</label>
           <input id="cardCep" inputmode="numeric" autocomplete="postal-code"
             placeholder="00000-000" maxlength="9"></div>
       </div>
-      <small class="muted">🔒 Quem guarda e cobra o cartão é o provedor de pagamento (Asaas).
+      <small class="muted">🔒 Quem guarda e cobra o cartão é o provedor de pagamento
+        (<span id="providerName">Mercado Pago</span>).
         O AgendaNaHora nunca guarda o número do seu cartão — só a bandeira e os 4 últimos dígitos.</small>
     </fieldset>
 
@@ -92,18 +96,32 @@ slugInput.addEventListener('input', () => {
 
 // preços e modo (simulado/real) vêm do servidor
 let prices = { mensal: 3900, anual: 35900 };
-api('/api/billing/config').then((cfg) => {
+let mpCard = null; // campos seguros do Mercado Pago (modo real)
+api('/api/billing/config').then(async (cfg) => {
   prices = { mensal: cfg.price_monthly_cents, anual: cfg.price_annual_cents };
   document.getElementById('priceMensal').textContent = brl(prices.mensal) + '/mês';
   document.getElementById('priceAnual').textContent = brl(prices.anual) + '/ano';
   if (cfg.simulated) document.getElementById('simulatedNote').style.display = 'inline';
-  if (cfg.requires_holder_info) {
+  if (cfg.provider_label && !cfg.simulated)
+    document.getElementById('providerName').textContent = cfg.provider_label;
+  if (cfg.requires_holder_cpf) {
     document.getElementById('holderInfoFields').style.display = 'grid';
     document.getElementById('cardCpf').required = true;
-    document.getElementById('cardCep').required = true;
+    if (cfg.requires_holder_postal_code) {
+      document.getElementById('cardCep').required = true;
+    } else {
+      document.getElementById('cardCepField').style.display = 'none';
+    }
   }
   updatePlanSelection();
-}).catch(() => {});
+  mpCard = await setupMercadoPagoCardFields(cfg, {
+    number: 'cardNumber', expiry: 'cardExpiry', cvv: 'cardCvv',
+    mpNumber: 'mpCardNumber', mpExpiry: 'mpCardExpiry', mpCvv: 'mpCardCvv',
+  });
+}).catch((err) => {
+  if (err && err.message && err.message.includes('Mercado Pago'))
+    showError(document.getElementById('error'), err);
+});
 
 function selectedPlan() {
   return document.querySelector('input[name="plan"]:checked').value;
@@ -144,6 +162,22 @@ document.getElementById('form').addEventListener('submit', async (e) => {
   const btn = document.getElementById('submitBtn');
   btn.disabled = true;
   try {
+    // Mercado Pago real: tokeniza nos campos seguros (o número do cartão
+    // nunca passa pelo nosso servidor). Simulado/Asaas: campos comuns.
+    const card = mpCard
+      ? { ...(await mpCard.tokenize(
+            document.getElementById('cardHolder').value,
+            document.getElementById('cardCpf').value)),
+          holder_name: document.getElementById('cardHolder').value,
+          cpf: document.getElementById('cardCpf').value || undefined }
+      : {
+          number: document.getElementById('cardNumber').value,
+          holder_name: document.getElementById('cardHolder').value,
+          expiry: document.getElementById('cardExpiry').value,
+          cvv: document.getElementById('cardCvv').value,
+          cpf: document.getElementById('cardCpf').value || undefined,
+          postal_code: document.getElementById('cardCep').value || undefined,
+        };
     const result = await api('/api/signup', { method: 'POST', body: {
       name: document.getElementById('name').value,
       slug: slugInput.value || undefined,
@@ -151,14 +185,7 @@ document.getElementById('form').addEventListener('submit', async (e) => {
       whatsapp: document.getElementById('whatsapp').value,
       password: document.getElementById('password').value,
       plan: selectedPlan(),
-      card: {
-        number: document.getElementById('cardNumber').value,
-        holder_name: document.getElementById('cardHolder').value,
-        expiry: document.getElementById('cardExpiry').value,
-        cvv: document.getElementById('cardCvv').value,
-        cpf: document.getElementById('cardCpf').value || undefined,
-        postal_code: document.getElementById('cardCep').value || undefined,
-      },
+      card,
     }});
     if (result.trial_used) {
       // já usou o teste grátis: sem novo teste, a primeira cobrança foi agora

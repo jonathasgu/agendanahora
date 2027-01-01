@@ -28,7 +28,8 @@ agendanahora/
 ├── src/
 │   ├── db.js          # SQLite (tabelas: shops, sessions, services, professionals,
 │   │                  #  working_hours, blocks, appointments)
-│   └── auth.js        # senha com scrypt + sessão por cookie HttpOnly
+│   ├── auth.js        # senha com scrypt + sessão por cookie HttpOnly
+│   └── payments.js    # assinatura: Mercado Pago (principal) / Asaas / simulado
 ├── public/
 │   ├── index.html     # landing de vendas (planos)
 │   ├── criar-conta.html
@@ -72,10 +73,13 @@ npm test
 | `PLAN_PRICE_MONTHLY_CENTS` | `3900`    | Preço mensal sugerido, em centavos (também editável no `/admin`) |
 | `PLAN_PRICE_ANNUAL_CENTS` | `35900` | Preço anual sugerido (R$ 359,00), em centavos (também editável no `/admin`) |
 | `RENEW_WHATSAPP` | —                   | WhatsApp de contato exibido ao dono da barbearia (também editável no `/admin`) |
-| `PAYMENT_PROVIDER` | —                 | `asaas` liga o pagamento real; sem ele, modo simulado |
-| `PAYMENT_API_KEY` | —                  | Chave de API do Asaas (nunca no código) |
-| `PAYMENT_WEBHOOK_SECRET` | —           | Token do webhook configurado no Asaas |
-| `PAYMENT_ENV` | `production`           | `sandbox` para testar no ambiente de testes do Asaas |
+| `PAYMENT_PROVIDER` | —                 | `mercadopago` (principal) ou `asaas` liga o pagamento real; sem ele, modo simulado |
+| `PAYMENT_ACCESS_TOKEN` | —             | Access Token do Mercado Pago (segredo, só no servidor; nunca no código) |
+| `PAYMENT_PUBLIC_KEY` | —               | Public Key do Mercado Pago (usada no navegador nos campos seguros de cartão) |
+| `PAYMENT_API_KEY` | —                  | Alternativa ao Access Token; no Asaas, é a chave de API |
+| `PAYMENT_WEBHOOK_SECRET` | —           | Assinatura secreta do webhook (Mercado Pago: Suas integrações → Webhooks) |
+| `PAYMENT_ENV` | `production`           | `test` com credenciais de teste, `production` com as de produção (no Asaas: `sandbox`/`production`) |
+| `APP_BASE_URL` | —                     | URL pública do site (ex.: `https://agendanahora.online`), para a `notification_url` das cobranças |
 
 Veja `.env.example`. **Nunca** coloque chaves reais no código nem versione o `.env`.
 
@@ -172,43 +176,117 @@ o dono regularizar, na aba **Assinatura**).
 5. **Cancelar** vale a qualquer momento: no teste, nada é cobrado; assinante
    ativo usa até o fim do período já pago e não há nova cobrança.
 
-Quem guarda e cobra o cartão é o **provedor de pagamento (Asaas)**. O
-AgendaNaHora **nunca guarda número de cartão** — só o token do provedor, a
-bandeira e os 4 últimos dígitos. Cada cobrança fica na tabela `charges` e o
-pagamento confirmado também entra no histórico do `/admin` (`payments`).
+Quem guarda e cobra o cartão é o **provedor de pagamento (Mercado Pago)**.
+No cadastro e na troca de cartão, número/validade/CVV são digitados nos
+**campos seguros do próprio Mercado Pago** (iframes do MercadoPago.js) — o
+número **nunca passa pelo nosso servidor**. O AgendaNaHora guarda só o id do
+cliente e do cartão salvo no provedor, a bandeira, os 4 últimos dígitos, o
+nome e o CPF do titular (o CPF é exigido pelo Mercado Pago para gerar a
+cobrança Pix). Cada cobrança fica na tabela `charges` e o pagamento
+confirmado também entra no histórico do `/admin` (`payments`).
 
-### Modo simulado (sem chaves) e como ligar o pagamento de verdade
+Tecnicamente é **cartão salvo (Card on File) + cobrança recorrente** feita
+pelo nosso motor: no fim do teste e em cada vencimento, o servidor gera um
+token a partir do cartão salvo e cria o pagamento no Mercado Pago como
+cobrança recorrente iniciada pelo lojista (MIT), com chave de idempotência
+por cobrança (repetir a requisição não cobra duas vezes) e os
+identificadores da cadeia de cobranças guardados para as próximas. Não
+usamos a assinatura pronta do Mercado Pago (`/preapproval`) porque ela
+cobraria sozinha em paralelo ao nosso motor — risco de cobrança dupla — e
+complicaria trocar de plano, trocar para Pix e o teste-uma-vez. A cobrança
+Pix é um pagamento Pix avulso criado na API (QR Code + copia e cola
+retornados por ela), confirmado pelo webhook com assinatura validada
+(`x-signature`) e status conferido na API antes de renovar.
 
-Sem `PAYMENT_PROVIDER`/`PAYMENT_API_KEY`, tudo roda em **modo simulado**: as
-telas funcionam de verdade, mas nenhuma cobrança real acontece. Cartão de
-teste terminado em **0002** é recusado na cobrança (ex.: `4000 0000 0000
-0002`); qualquer outro cartão válido é aprovado. O copia e cola do Pix
-simulado é marcado como simulação, e confirmar um Pix de teste é pelo
-endpoint de simulação `POST /api/webhooks/pagamento` com
+### Modo simulado (sem chaves)
+
+Sem as variáveis `PAYMENT_*`, tudo roda em **modo simulado**: as telas
+funcionam de verdade, mas nenhuma cobrança real acontece. Cartão de teste
+terminado em **0002** é recusado na cobrança (ex.: `4000 0000 0000 0002`);
+qualquer outro cartão válido é aprovado. O copia e cola do Pix simulado é
+marcado como simulação, e confirmar um Pix de teste é pelo endpoint de
+simulação `POST /api/webhooks/pagamento` com
 `{"provider_charge_id": "...", "status": "pago"}`.
 
-Para ligar o pagamento real (passo a passo):
+### Ligar o Mercado Pago de verdade (passo a passo, conta pessoal/CPF)
 
-1. Crie sua conta no **Asaas** (asaas.com) no seu nome/CPF ou CNPJ e complete
-   a verificação da conta — é para ela que as mensalidades vão cair.
-2. No painel do Asaas, pegue a **chave de API**: *Configurações → Integrações
-   → Chave de API*. Para testar antes sem dinheiro real, use o ambiente
-   **sandbox** (sandbox.asaas.com), que tem chave própria.
-3. No servidor (Railway: projeto → serviço → *Variables*), defina:
-   - `PAYMENT_PROVIDER=asaas`
-   - `PAYMENT_API_KEY=` a chave do passo 2
-   - `PAYMENT_ENV=sandbox` enquanto testa; depois troque para `production`
-     **e** para a chave de produção.
-4. Configure o **webhook** no Asaas (*Configurações → Integrações →
-   Webhooks*): URL `https://SEU-DOMINIO/api/webhooks/pagamento`, eventos de
-   pagamento (confirmado/recebido/vencido), e defina um **token de
-   autenticação** — o mesmo valor vai na variável
-   `PAYMENT_WEBHOOK_SECRET` do servidor. É o webhook que avisa "Pix pago" e
-   renova a assinatura sozinho; sem o segredo, o servidor recusa o aviso.
-5. Reinicie o serviço e faça um cadastro de teste: no modo real o formulário
-   passa a pedir também **CPF e CEP do titular** (exigência do Asaas para
-   cadastrar o cartão). Confira no painel do Asaas se o cliente e a cobrança
-   apareceram.
+Você não precisa de CNPJ: dá para receber como pessoa física, na sua conta
+pessoal do Mercado Pago. Faça nesta ordem:
+
+1. **Conta e verificação.** Crie (ou use) sua conta pessoal no Mercado Pago
+   com seu CPF e complete a **verificação de identidade/dados pessoais**
+   que o app pede (documento + selfie). No Brasil, sem a verificação
+   aprovada o Mercado Pago pode bloquear a criação de cobranças/assinaturas
+   e as credenciais de produção. É nessa conta que as mensalidades caem
+   (saldo do Mercado Pago, com as taxas por pagamento que ele cobra —
+   confira as taxas da sua conta antes de precificar).
+2. **Chave Pix.** No app do Mercado Pago, cadastre uma **chave Pix** na sua
+   conta (área Pix → suas chaves). É ela que permite receber as cobranças
+   Pix geradas pelo sistema.
+3. **Criar a aplicação.** Acesse
+   [developers.mercadopago.com.br](https://developers.mercadopago.com.br),
+   entre com a mesma conta e vá em **Suas integrações → Criar aplicação**.
+   Nome: `AgendaNaHora`. Se ele perguntar o produto/solução, escolha a de
+   **pagamentos online / Checkout Transparente (Checkout API)** — é a que
+   libera cartão salvo, cobrança recorrente e Pix por API.
+4. **Pegar as credenciais.** Dentro da aplicação, em **Credenciais**, você
+   encontra dois pares: **credenciais de teste** e **credenciais de
+   produção**. Cada par tem **Public Key** e **Access Token**. Comece pelas
+   de **teste** (não movimentam dinheiro de verdade). O Access Token é
+   segredo: nunca compartilhe, nunca coloque no código nem no GitHub.
+5. **Configurar o webhook.** Ainda na aplicação, em **Webhooks →
+   Configurar notificações**, cadastre a URL
+   `https://SEU-DOMINIO/api/webhooks/pagamento` (troque SEU-DOMINIO pelo
+   endereço real do site), marque o evento de **Pagamentos** e copie a
+   **assinatura secreta** que ele gera. É o webhook que avisa "Pix pago" e
+   renova a assinatura sozinha; o servidor valida a assinatura
+   (`x-signature`) e confere o status na API antes de ativar. Configure o
+   webhook do ambiente que você estiver usando (teste e produção têm
+   configurações próprias).
+6. **Definir as variáveis no servidor.** No Railway: projeto → serviço
+   *agendanahora* → aba *Variables* → *New Variable*, uma por vez:
+
+   - `PAYMENT_PROVIDER=mercadopago`
+   - `PAYMENT_ACCESS_TOKEN=` + o Access Token (teste ou produção)
+   - `PAYMENT_PUBLIC_KEY=` + a Public Key **do mesmo ambiente** do token
+   - `PAYMENT_WEBHOOK_SECRET=` + a assinatura secreta do webhook
+   - `PAYMENT_ENV=test` (com credenciais de teste) ou `production`
+   - `APP_BASE_URL=https://SEU-DOMINIO`
+
+   Salve e deixe o Railway reiniciar/deployar. Se faltar alguma variável,
+   o site continua em modo simulado e o log do servidor avisa qual falta.
+7. **Testar sem dinheiro real** (credenciais de teste): crie uma barbearia
+   de teste no site. O formulário passa a pedir **CPF do titular** e os
+   campos do cartão viram os campos seguros do Mercado Pago. Cartão de
+   teste: Visa `4235 6477 2802 5682`, CVV `123`, validade `11/30`, CPF
+   `12345678909`; o **nome do titular** decide o resultado: `APRO` aprova,
+   `OTHE` recusa. Nada é cobrado no cadastro. Para ver a cobrança sem
+   esperar 14 dias: no `/admin`, marque essa barbearia como vencida e, no
+   painel dela (aba Assinatura), clique em tentar cobrar o cartão. Depois
+   da primeira paga, troque para Pix na aba Assinatura e gere a cobrança
+   para ver o QR Code + copia e cola.
+8. **Virar para produção:** troque `PAYMENT_ACCESS_TOKEN` e
+   `PAYMENT_PUBLIC_KEY` pelo par de **produção**, `PAYMENT_ENV=production`
+   e confira se o webhook de produção está configurado (passo 5) com a
+   assinatura secreta dele em `PAYMENT_WEBHOOK_SECRET`. Faça um cadastro
+   real de teste com seu próprio cartão e confira no Mercado Pago
+   (Suas integrações → sua aplicação, e o extrato da conta) se o cliente,
+   o cartão salvo e a cobrança apareceram.
+
+Observações importantes:
+
+- **Barbearias criadas no modo simulado** têm cartão simulado guardado:
+  quando o pagamento real ligar, elas precisam **trocar o cartão** na aba
+  Assinatura (o sistema avisa e recusa cobrar o cartão simulado).
+- O cadastro no teste **não cobra nada e não valida limite**: ele salva o
+  cartão no Mercado Pago. Se o cartão estiver sem limite/cancelado, a
+  recusa aparece na primeira cobrança (fim do teste) e a página pausa até
+  trocar o cartão — que é o fluxo combinado.
+- **Alternativa Asaas:** o código também aceita `PAYMENT_PROVIDER=asaas`
+  com `PAYMENT_API_KEY`, `PAYMENT_WEBHOOK_SECRET` (token do webhook do
+  Asaas) e `PAYMENT_ENV=sandbox|production`. Nesse provedor o formulário
+  pede CPF **e CEP** do titular. O fluxo (teste, cobrança, Pix, cancelar)
+  é o mesmo nos dois.
 
 O que muda do simulado para o real: só as variáveis acima. Telas, regras de
 teste/cancelamento/Pix e o `/admin` são os mesmos.
@@ -264,7 +342,7 @@ afetar o cadastro.
 ## Próximos passos sugeridos
 
 1. Registrar o domínio e subir numa VPS/serviço com disco persistente.
-2. Ligar o pagamento real: conta no Asaas + variáveis `PAYMENT_*` + webhook (ver "Modo simulado" acima).
+2. Ligar o pagamento real: conta no Mercado Pago (verificação aprovada) + variáveis `PAYMENT_*` + webhook (ver "Ligar o Mercado Pago de verdade" acima).
 3. Lembrete no WhatsApp para o cliente (API oficial do WhatsApp Business ou
    provedor como Z-API/Twilio) — reduz falta sem avisar.
 4. E-mail de recuperação de senha (hoje, se esquecer, só reset manual no banco).
