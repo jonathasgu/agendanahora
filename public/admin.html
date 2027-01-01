@@ -236,6 +236,7 @@ function renderShops() {
           ? `<button class="btn small danger" type="button" data-action="marcar_vencido" data-id="${shop.id}">Marcar vencido</button>
              <button class="btn small danger" type="button" data-action="cancelar" data-id="${shop.id}">Cancelar</button>`
           : `<button class="btn small secondary" type="button" data-action="reativar" data-id="${shop.id}">Reativar</button>`}
+        <button class="btn small secondary" type="button" data-action="trocar_slug" data-id="${shop.id}">Trocar link</button>
         <button class="btn small danger" type="button" data-action="excluir" data-id="${shop.id}">Excluir</button>
       </div>
       <div data-action-slot="${shop.id}"></div>
@@ -264,6 +265,15 @@ function openActionForm(shop, action) {
         <input name="note" placeholder="Ex.: Pix recebido em 31/12"></div>
     </div>
     <p class="field-help">Os dias somam a partir de hoje ou do vencimento atual, o que for maior — quem paga adiantado não perde dias.</p>`;
+  } else if (action === 'trocar_slug') {
+    title = 'Trocar o link (endereço) desta loja?';
+    confirmLabel = 'Confirmar troca de link';
+    extra = `<div class="field"><label>Novo endereço</label>
+        <input name="slug" value="${esc(shop.slug)}" autocomplete="off"
+          pattern="[a-z0-9]+(-[a-z0-9]+)*" minlength="3" maxlength="40"></div>
+      <p class="field-help">A página passa a abrir em <strong>agendanahora.online/<span data-slug-preview>${esc(shop.slug)}</span></strong>
+        e o link antigo (<strong>/${esc(shop.slug)}</strong>) para de funcionar na hora.
+        Use letras minúsculas, números e hífens.</p>`;
   } else if (action === 'excluir') {
     title = 'Excluir esta barbearia de vez?';
     confirmLabel = 'Sim, excluir de vez';
@@ -293,6 +303,11 @@ function openActionForm(shop, action) {
   slot.querySelector('[data-cancel-action]').addEventListener('click', () => closeActionForm(shop.id));
   const firstInput = slot.querySelector('input');
   if (firstInput) firstInput.focus();
+  const slugInput = slot.querySelector('input[name="slug"]');
+  if (slugInput) slugInput.addEventListener('input', () => {
+    const preview = slot.querySelector('[data-slug-preview]');
+    if (preview) preview.textContent = slugInput.value.trim().toLowerCase() || '...';
+  });
   slot.querySelector('form').addEventListener('submit', async (e) => {
     e.preventDefault();
     const form = e.target;
@@ -306,6 +321,7 @@ function openActionForm(shop, action) {
       body.note = form.elements.note.value;
     }
     if (form.elements.confirm_name) body.confirm_name = form.elements.confirm_name.value;
+    if (form.elements.slug) body.slug = form.elements.slug.value;
     try {
       const result = await api(`/api/admin/shops/${shop.id}/action`, { method: 'POST', body });
       const messages = {
@@ -317,6 +333,7 @@ function openActionForm(shop, action) {
         cancelar: 'Plano cancelado. A página pública pausou.',
         reativar: 'Plano reativado!',
         excluir: 'Barbearia excluída.',
+        trocar_slug: result.unchanged ? 'O link já era esse.' : `Link trocado para /${result.slug}!`, 
       };
       showToast(messages[action] || 'Feito!');
       await loadOverview();

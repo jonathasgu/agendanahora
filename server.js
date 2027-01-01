@@ -920,6 +920,18 @@ const server = http.createServer(async (req, res) => {
           record('ajuste', 0, null, planEndsAt(shop));
           return sendJson(res, 200, { ok: true, plan_status: status });
         }
+        if (action === 'trocar_slug') {
+          const newSlug = slugify(String(b.slug || ''));
+          if (!newSlug || newSlug.length < 3 || newSlug.length > 40 || RESERVED.has(newSlug))
+            return sendJson(res, 400, { error: 'Endereço inválido. Use letras minúsculas, números e hífens (3 a 40 caracteres).' });
+          if (newSlug === shop.slug)
+            return sendJson(res, 200, { ok: true, slug: shop.slug, unchanged: true });
+          const taken = db.prepare('SELECT id FROM shops WHERE slug = ? AND id != ?').get(newSlug, shop.id);
+          if (taken)
+            return sendJson(res, 409, { error: `O endereço agendanahora.online/${newSlug} já está em uso por outra loja.` });
+          db.prepare('UPDATE shops SET slug = ? WHERE id = ?').run(newSlug, shop.id);
+          return sendJson(res, 200, { ok: true, slug: newSlug, previous_slug: shop.slug });
+        }
         if (action === 'excluir') {
           if (String(b.confirm_name || '').trim() !== shop.name)
             return sendJson(res, 400, {
