@@ -557,7 +557,7 @@ function seedShopDefaults(shopId) {
 function pickServices(shopId, ids) {
   const unique = [...new Set((ids || []).map(Number).filter((n) => Number.isInteger(n) && n > 0))];
   if (!unique.length) return null;
-  const stmt = db.prepare('SELECT * FROM services WHERE id = ? AND shop_id = ? AND active = 1');
+  const stmt = db.prepare('SELECT * FROM services WHERE id = ? AND shop_id = ? AND active = 1 AND deleted = 0');
   const services = unique.map((id) => stmt.get(id, shopId));
   return services.every(Boolean) ? services : null;
 }
@@ -1036,8 +1036,8 @@ const server = http.createServer(async (req, res) => {
           slot_interval_min: slotInterval(shop),
           payment_methods: paymentMethods(shop),
           payment_methods_label: paymentMethodsLabel(shop),
-          services: db.prepare('SELECT id, name, price_cents, duration_min, description FROM services WHERE shop_id = ? AND active = 1').all(shop.id),
-          professionals: db.prepare('SELECT id, name, role FROM professionals WHERE shop_id = ? AND active = 1').all(shop.id),
+          services: db.prepare('SELECT id, name, price_cents, duration_min, description FROM services WHERE shop_id = ? AND active = 1 AND deleted = 0').all(shop.id),
+          professionals: db.prepare('SELECT id, name, role FROM professionals WHERE shop_id = ? AND active = 1 AND deleted = 0').all(shop.id),
           working_hours: db.prepare('SELECT weekday, open_time, close_time, closed FROM working_hours WHERE shop_id = ? ORDER BY weekday').all(shop.id),
         });
       }
@@ -1069,7 +1069,7 @@ const server = http.createServer(async (req, res) => {
           return sendJson(res, 400, { error: 'Observação muito longa (máximo 300 caracteres).' });
         // service_ids: [1, 2] (vários serviços) ou service_id: 1 (compatibilidade)
         const services = pickServices(shop.id, Array.isArray(service_ids) ? service_ids : [service_id]);
-        const professional = db.prepare('SELECT * FROM professionals WHERE id = ? AND shop_id = ? AND active = 1').get(professional_id, shop.id);
+        const professional = db.prepare('SELECT * FROM professionals WHERE id = ? AND shop_id = ? AND active = 1 AND deleted = 0').get(professional_id, shop.id);
         if (!services || !professional || !/^\d{4}-\d{2}-\d{2}$/.test(date || '') || !/^\d{2}:\d{2}$/.test(start_time || '')
             || !client_name || !client_whatsapp)
           return sendJson(res, 400, { error: 'Preencha todos os campos do agendamento.' });

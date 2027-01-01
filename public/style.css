@@ -1,5 +1,5 @@
 /* AgendaNaHora — visual igual ao espaço de teste (Archivo + Bebas Neue,
-   botões pílula, cards arredondados, faixa de barbearia), com paleta de
+   botões pílula, cards arredondados, linha fina na cor do tema), com paleta de
    cores de fundo escolhida pelo dono na aba Apresentação.
    Padrão: 'marinho' (fundo escuro atual). As outras paletas trocam só as
    variáveis abaixo — layout, fontes e interações são os mesmos. */
@@ -94,7 +94,7 @@ small.muted{color:var(--muted2)}
 .font-display{font-family:'Bebas Neue','Archivo Narrow','Arial Narrow',system-ui,sans-serif;
   letter-spacing:.04em;font-weight:400}
 
-/* topo + faixa de barbearia (poste de barbeiro) */
+/* topo + linha fina de acabamento na cor do tema */
 header.top{background:var(--ink);color:var(--on-ink)}
 /* logo AgendaNaHora sempre no centro do topo; botões (Entrar/Sair) à direita */
 header.top .wrap{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;padding:14px 20px}
@@ -108,8 +108,7 @@ header.top .wrap>*:not(.logo){grid-column:3;justify-self:end}
   .logo{grid-column:1}
   header.top .wrap>*:not(.logo){grid-column:1;justify-self:center}
 }
-.barber-stripe{height:12px;
-  background:repeating-linear-gradient(-45deg,#b3372f 0 14px,#f6f1e8 14px 28px,#2e4a6b 28px 42px,#f6f1e8 42px 56px)}
+.barber-stripe{height:3px;background:linear-gradient(90deg,transparent,var(--accent) 18%,var(--accent) 82%,transparent)}
 
 /* botões: pílula, como no espaço */
 .btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;
@@ -179,22 +178,22 @@ input[type=file]{padding:9px 12px}
 .loading .font-display{font-size:40px;text-transform:uppercase}
 .loading p{color:var(--muted)}
 
-/* cabeçalho da barbearia (página do cliente) — bloco escuro com faixa, como no espaço */
+/* cabeçalho da loja (página do cliente) — bloco escuro com linha fina do tema */
 .shop-head{margin:26px 0 6px;background:var(--ink);color:var(--on-ink);
-  border-radius:var(--radius);overflow:hidden;box-shadow:var(--shadow)}
-.shop-head-body{padding:26px 28px}
-.shop-head-row{display:flex;gap:18px;align-items:center}
-.shop-logo{width:80px;height:80px;object-fit:cover;border-radius:16px;flex:0 0 auto;
-  background:rgba(255,255,255,.1)}
+  border:1px solid var(--border-soft);border-radius:20px;overflow:hidden;box-shadow:var(--shadow)}
+.shop-head-body{padding:28px}
+.shop-head-row{display:flex;gap:20px;align-items:center}
+.shop-logo{width:96px;height:96px;object-fit:contain;object-position:center;border-radius:18px;flex:0 0 auto;
+  padding:6px;background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.12)}
 .shop-logo-fallback{display:flex;align-items:center;justify-content:center;font-size:36px;
   border-radius:50%;background:var(--accent);color:var(--on-accent)}
 .shop-name{font-family:'Bebas Neue','Archivo Narrow','Arial Narrow',system-ui,sans-serif;
   font-size:60px;line-height:.98;font-weight:400;text-transform:uppercase;letter-spacing:.03em;margin:0;color:var(--on-ink)}
-.shop-description{color:var(--ink-muted);font-size:16px;margin:8px 0 0}
-.chips{display:flex;gap:10px;flex-wrap:wrap;margin:18px 0 0;align-items:center}
+.shop-description{color:var(--ink-muted);font-size:16px;line-height:1.45;margin:8px 0 0;max-width:640px}
+.chips{display:flex;gap:10px;flex-wrap:wrap;margin:20px 0 0;align-items:center}
 .chip{display:inline-flex;align-items:center;gap:7px;background:rgba(255,255,255,.1);
   border:1px solid rgba(255,255,255,.14);color:var(--on-ink);border-radius:999px;
-  padding:9px 16px;font-size:14px;font-weight:600;min-height:40px;max-width:100%}
+  padding:10px 17px;font-size:14px;font-weight:600;min-height:42px;max-width:100%;transition:filter .15s,transform .1s}
 .chip span{overflow-wrap:anywhere}
 .chip .dot{width:8px;height:8px;border-radius:50%;background:var(--green);flex:0 0 auto}
 a.chip:hover{text-decoration:none;filter:brightness(1.15)}
@@ -207,7 +206,7 @@ a.chip:hover{text-decoration:none;filter:brightness(1.15)}
 .label-with-icon .brand-icon{width:18px;height:18px}
 .maps-preview-link{display:inline-flex;align-items:center;gap:7px;font-weight:700;vertical-align:middle}
 .social-links{display:contents}
-.logo-preview{width:80px;height:80px;object-fit:cover;border-radius:16px;
+.logo-preview{width:96px;height:96px;object-fit:contain;object-position:center;padding:6px;border-radius:18px;
   border:1px solid var(--border);background:var(--surface2);display:block}
 .logo-preview-fallback{width:80px;height:80px;border-radius:50%;background:var(--accent);
   color:var(--on-accent);display:flex;align-items:center;justify-content:center;font-size:34px}
@@ -215,6 +214,7 @@ a.chip:hover{text-decoration:none;filter:brightness(1.15)}
 /* layout do agendamento: passos + coluna "Seus dados" */
 .booking-grid{display:grid;grid-template-columns:minmax(0,1fr) 360px;gap:28px;align-items:start;margin-top:10px}
 @media (max-width:880px){.booking-grid{grid-template-columns:1fr}.shop-name{font-size:44px}.hero h1{font-size:46px}}
+@media (max-width:560px){.shop-head-body{padding:22px 20px}.shop-head-row{gap:14px}.shop-logo{width:76px;height:76px;border-radius:15px}.chips{gap:8px}.chip{padding:9px 14px}}
 .step{margin:28px 0 0}
 .step-title{display:flex;align-items:center;gap:11px;font-size:19px;font-weight:800;margin:0 0 6px}
 .step-num{display:inline-flex;align-items:center;justify-content:center;width:32px;height:32px;flex:0 0 auto;
@@ -581,3 +581,23 @@ footer{text-align:center;color:var(--muted2);padding:34px 20px;font-size:13px}
 .charge-status.pago{color:var(--green)}
 .charge-status.pendente{color:var(--accent)}
 .charge-status.recusado,.charge-status.vencido{color:var(--red)}
+
+/* ajuste da logo no painel: prévia quadrada, arrastar + zoom */
+.logo-editor{margin-top:18px;border:1px solid var(--border-soft);background:var(--surface2);
+  border-radius:var(--radius);padding:18px}
+.logo-editor h4{margin:0 0 4px;font-size:16px}
+.logo-editor .field-help{margin:0 0 14px}
+.logo-stage{position:relative;width:min(280px,100%);aspect-ratio:1;margin:0 auto;overflow:hidden;
+  border-radius:18px;border:1px solid var(--border);cursor:grab;touch-action:none;
+  background:repeating-conic-gradient(rgba(127,127,127,.22) 0% 25%,transparent 0% 50%) 50%/22px 22px}
+.logo-stage:active{cursor:grabbing}
+.logo-stage img{position:absolute;max-width:none;user-select:none;-webkit-user-drag:none;pointer-events:none}
+.logo-stage-frame{position:absolute;inset:0;border-radius:18px;box-shadow:inset 0 0 0 2px var(--accent);pointer-events:none}
+.logo-zoom-row{display:flex;align-items:center;gap:12px;max-width:420px;margin:16px auto 0}
+.logo-zoom-row label{margin:0;white-space:nowrap}
+.logo-zoom-row input[type=range]{flex:1;min-height:0;accent-color:var(--accent);padding:0}
+.logo-bg-row{display:flex;gap:8px;flex-wrap:wrap;justify-content:center;margin:14px 0 0}
+.logo-bg-btn{border:2px solid var(--border);background:var(--surface);color:var(--text);
+  border-radius:999px;padding:8px 16px;font-weight:700;font-size:14px;cursor:pointer;font-family:inherit}
+.logo-bg-btn.selected{border-color:var(--accent);background:var(--accent-soft)}
+.logo-editor-actions{display:flex;gap:10px;flex-wrap:wrap;justify-content:center;margin-top:16px}

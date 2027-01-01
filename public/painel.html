@@ -184,7 +184,7 @@
         <div id="logoPreviewWrap"></div>
         <div>
           <strong>Logo da barbearia</strong>
-          <p class="field-help">PNG, JPG ou WebP de até 1 MB; imagem quadrada fica melhor. Sem logo, aparece a tesoura.</p>
+          <p class="field-help">PNG, JPG ou WebP. Ao escolher, você ajusta o enquadramento (arrastar e zoom) pra logo não ficar cortada. Sem logo, aparece a tesoura.</p>
           <div class="logo-actions">
             <label class="btn small secondary file-btn" style="background:var(--ink);color:var(--on-ink);border-color:var(--ink)">
               <span id="logoBtnLabel">Enviar logo</span>
@@ -192,6 +192,30 @@
             </label>
             <span id="removeLogoSlot"></span>
           </div>
+        </div>
+      </div>
+
+      <div class="logo-editor" id="logoEditor" style="display:none">
+        <h4>Ajuste a logo</h4>
+        <p class="field-help">Arraste a imagem pra posicionar e use o zoom pra aproximar ou afastar.
+          O que estiver dentro do quadrado é o que o cliente vê — sem corte surpresa.</p>
+        <div class="logo-stage" id="logoStage">
+          <img id="logoStageImg" alt="">
+          <div class="logo-stage-frame"></div>
+        </div>
+        <div class="logo-zoom-row">
+          <label for="logoZoom">Zoom</label>
+          <input type="range" id="logoZoom" min="40" max="300" value="100">
+        </div>
+        <div class="logo-bg-row" role="group" aria-label="Fundo da logo">
+          <button type="button" class="logo-bg-btn selected" data-logo-bg="transparente">Fundo transparente</button>
+          <button type="button" class="logo-bg-btn" data-logo-bg="#ffffff">Fundo branco</button>
+          <button type="button" class="logo-bg-btn" data-logo-bg="#111111">Fundo preto</button>
+        </div>
+        <div class="logo-editor-actions">
+          <button type="button" class="btn small" id="logoApply">Aplicar logo</button>
+          <button type="button" class="btn small secondary" id="logoUseOriginal">Usar sem ajustar</button>
+          <button type="button" class="btn small secondary" id="logoCancel">Cancelar</button>
         </div>
       </div>
       <form id="profileForm" style="margin-top:22px">
@@ -1196,33 +1220,129 @@ function renderLogo() {
     });
   });
 }
+// ---------- Ajuste da logo: arrastar + zoom numa prévia quadrada,
+// gerando um PNG 512x512 (fundo transparente/branco/preto) ----------
+const logoEditorState = { img: null, file: null, originalDataUrl: null,
+  scale: 1, baseScale: 1, x: 0, y: 0, bg: 'transparente', drag: null };
+function logoStageSize() { return $('logoStage').clientWidth || 280; }
+function renderLogoStage() {
+  const st = logoEditorState;
+  if (!st.img) return;
+  const size = logoStageSize();
+  const w = st.img.naturalWidth * st.baseScale * st.scale;
+  const h = st.img.naturalHeight * st.baseScale * st.scale;
+  const el = $('logoStageImg');
+  el.style.width = w + 'px'; el.style.height = h + 'px';
+  el.style.left = (size / 2 + st.x - w / 2) + 'px';
+  el.style.top = (size / 2 + st.y - h / 2) + 'px';
+  $('logoStage').style.backgroundColor =
+    st.bg === 'transparente' ? 'transparent' : st.bg;
+}
+function openLogoEditor(file) {
+  const reader = new FileReader();
+  reader.onload = () => {
+    const img = new Image();
+    img.onload = () => {
+      const st = logoEditorState;
+      st.img = img; st.file = file; st.originalDataUrl = reader.result;
+      st.scale = 1; st.x = 0; st.y = 0; st.bg = 'transparente';
+      // encaixe inicial: imagem inteira dentro do quadrado, sem cortar
+      st.baseScale = logoStageSize() / Math.max(img.naturalWidth, img.naturalHeight);
+      $('logoZoom').value = '100';
+      document.querySelectorAll('[data-logo-bg]').forEach((b) =>
+        b.classList.toggle('selected', b.dataset.logoBg === 'transparente'));
+      $('logoStageImg').src = reader.result;
+      $('logoEditor').style.display = 'block';
+      renderLogoStage();
+      $('logoEditor').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    };
+    img.onerror = () => setProfileStatus('Não deu para abrir essa imagem. Tente outra.', 'err');
+    img.src = reader.result;
+  };
+  reader.readAsDataURL(file);
+}
+function closeLogoEditor() {
+  $('logoEditor').style.display = 'none';
+  logoEditorState.img = null; logoEditorState.file = null;
+  logoEditorState.originalDataUrl = null;
+  $('logoFile').value = '';
+}
+async function saveLogo(dataUrl, okMsg) {
+  setProfileStatus('Enviando logo…');
+  try {
+    const r = await api('/api/painel/profile', { method: 'PUT', body: { ...profileBody(), logo: dataUrl } });
+    Object.assign(me, r);
+    renderLogo(); renderPreview(); closeLogoEditor();
+    setProfileStatus(okMsg, 'ok');
+    showToast('Logo atualizada!');
+  } catch (err) {
+    setProfileStatus(err.message || 'Não deu para enviar a logo.', 'err');
+  }
+}
+$('logoZoom').addEventListener('input', () => {
+  logoEditorState.scale = Number($('logoZoom').value) / 100;
+  renderLogoStage();
+});
+document.querySelectorAll('[data-logo-bg]').forEach((b) =>
+  b.addEventListener('click', () => {
+    logoEditorState.bg = b.dataset.logoBg;
+    document.querySelectorAll('[data-logo-bg]').forEach((x) =>
+      x.classList.toggle('selected', x === b));
+    renderLogoStage();
+  }));
+$('logoStage').addEventListener('pointerdown', (e) => {
+  logoEditorState.drag = { px: e.clientX, py: e.clientY,
+    x: logoEditorState.x, y: logoEditorState.y };
+  $('logoStage').setPointerCapture(e.pointerId);
+});
+$('logoStage').addEventListener('pointermove', (e) => {
+  const st = logoEditorState;
+  if (!st.drag) return;
+  st.x = st.drag.x + (e.clientX - st.drag.px);
+  st.y = st.drag.y + (e.clientY - st.drag.py);
+  renderLogoStage();
+});
+['pointerup', 'pointercancel'].forEach((ev) =>
+  $('logoStage').addEventListener(ev, () => { logoEditorState.drag = null; }));
+$('logoCancel').addEventListener('click', closeLogoEditor);
+$('logoUseOriginal').addEventListener('click', () => {
+  const st = logoEditorState;
+  if (!st.file) return;
+  if (st.file.size > 1024 * 1024) {
+    setProfileStatus('Sem ajustar, a logo precisa ter até 1 MB. Use "Aplicar logo" que eu reduzo pra você.', 'err');
+    return;
+  }
+  saveLogo(st.originalDataUrl, 'Logo atualizada! Já aparece na página do cliente.');
+});
+$('logoApply').addEventListener('click', () => {
+  const st = logoEditorState;
+  if (!st.img) return;
+  const OUT = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = OUT; canvas.height = OUT;
+  const ctx = canvas.getContext('2d');
+  if (st.bg !== 'transparente') { ctx.fillStyle = st.bg; ctx.fillRect(0, 0, OUT, OUT); }
+  const ratio = OUT / logoStageSize();
+  const w = st.img.naturalWidth * st.baseScale * st.scale * ratio;
+  const h = st.img.naturalHeight * st.baseScale * st.scale * ratio;
+  ctx.drawImage(st.img, OUT / 2 + st.x * ratio - w / 2, OUT / 2 + st.y * ratio - h / 2, w, h);
+  saveLogo(canvas.toDataURL('image/png'),
+    'Logo ajustada e atualizada! Já aparece na página do cliente, sem corte.');
+});
 $('logoFile').addEventListener('change', () => {
   const file = $('logoFile').files[0];
   if (!file) return;
   if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) {
     setProfileStatus('Escolha um arquivo de imagem (PNG, JPG ou WebP).', 'err');
+    $('logoFile').value = '';
     return;
   }
-  if (file.size > 1024 * 1024) {
-    setProfileStatus('A logo passou de 1 MB. Envie uma imagem menor.', 'err');
+  if (file.size > 10 * 1024 * 1024) {
+    setProfileStatus('A imagem passou de 10 MB. Envie uma menor.', 'err');
+    $('logoFile').value = '';
     return;
   }
-  const reader = new FileReader();
-  reader.onload = async () => {
-    setProfileStatus('Enviando logo…');
-    try {
-      const r = await api('/api/painel/profile', { method: 'PUT', body: { ...profileBody(), logo: reader.result } });
-      Object.assign(me, r);
-      renderLogo(); renderPreview();
-      setProfileStatus('Logo atualizada! Já aparece na página do cliente.', 'ok');
-      showToast('Logo atualizada!');
-    } catch (err) {
-      setProfileStatus(err.message || 'Não deu para enviar a logo.', 'err');
-    } finally {
-      $('logoFile').value = '';
-    }
-  };
-  reader.readAsDataURL(file);
+  openLogoEditor(file);
 });
 
 function renderProfile() {

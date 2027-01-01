@@ -78,18 +78,18 @@
     <div>
       <section class="step">
         <h3 class="step-title"><span class="step-num">1</span> Escolha os serviços</h3>
-        <p class="step-help">Pode marcar mais de um — ex.: corte + barba + sobrancelha no mesmo horário. O preço e o tempo somam.</p>
+        <p class="step-help">Pode marcar mais de um no mesmo horário. O preço e o tempo somam.</p>
         <div class="options" id="services"></div>
         <div id="totalBar"></div>
       </section>
 
-      <section class="step">
+      <section class="step" id="proStep">
         <h3 class="step-title"><span class="step-num">2</span> Com quem você quer cortar?</h3>
         <div class="pros" id="professionals"></div>
       </section>
 
       <section class="step">
-        <h3 class="step-title"><span class="step-num">3</span> Dia e horário livre</h3>
+        <h3 class="step-title"><span class="step-num" id="dayStepNum">3</span> Dia e horário livre</h3>
         <div class="days" id="days"></div>
         <p class="slots-title" id="slotsTitle"></p>
         <div id="slotsArea"></div>
@@ -97,7 +97,7 @@
     </div>
 
     <aside class="summary-card">
-      <h3 class="step-title"><span class="step-num">4</span> Seus dados</h3>
+      <h3 class="step-title"><span class="step-num" id="dataStepNum">4</span> Seus dados</h3>
       <form id="form" novalidate>
         <div class="field"><label for="clientName">Seu nome</label>
           <input id="clientName" placeholder="Ex.: Jonathas" autocomplete="name"></div>
@@ -154,7 +154,13 @@ function servicesTotals() {
     duration: chosen.reduce((sum, s) => sum + s.duration_min, 0),
   };
 }
+function singleProfessional() {
+  return (shop.professionals || []).length <= 1;
+}
 function professionalName() {
+  // com um profissional só não há escolha: não mostra nome (muito menos o
+  // "Profissional 1" criado automaticamente no cadastro)
+  if (singleProfessional()) return null;
   const p = (shop.professionals || []).find((x) => x.id === professionalId);
   return p ? p.name : null;
 }
@@ -169,7 +175,8 @@ function renderSummary() {
       `<div class="summary-row"><span class="k">${esc(s.name)} · ${s.duration_min} min</span><span class="v">${brl(s.price_cents)}</span></div>`));
   else
     rows.push('<div class="summary-row"><span class="k">Serviços</span><span class="v">nenhum marcado</span></div>');
-  rows.push(`<div class="summary-row"><span class="k">Profissional</span><span class="v">${esc(professionalName() || '—')}</span></div>`);
+  if (!singleProfessional())
+    rows.push(`<div class="summary-row"><span class="k">Profissional</span><span class="v">${esc(professionalName() || '—')}</span></div>`);
   let when = '—';
   if (selectedDate) {
     when = longDate(selectedDate) + (slot && duration
@@ -198,7 +205,7 @@ async function loadSlots() {
     return;
   }
   if (!professionalId || !selectedDate) {
-    $('slotsArea').innerHTML = '<div class="no-slots">Escolha o profissional e o dia para ver os horários livres.</div>';
+    $('slotsArea').innerHTML = '<div class="no-slots">Escolha o dia para ver os horários livres.</div>';
     renderSummary();
     return;
   }
@@ -220,7 +227,7 @@ async function loadSlots() {
       ? `<div class="slots">${data.grid.map((g) =>
           `<button type="button" class="slot" disabled aria-disabled="true">${g.time}</button>`).join('')}</div>`
       : '')
-      + `<div class="no-slots" style="margin-top:10px">Nenhum horário livre nesse dia${professionalName() ? ' com ' + esc(professionalName()) : ''} para ${duration} min de atendimento. Tente outro dia, outro profissional ou menos serviços.</div>`;
+      + `<div class="no-slots" style="margin-top:10px">Nenhum horário livre nesse dia${professionalName() ? ' com ' + esc(professionalName()) : ''} para ${duration} min de atendimento. Tente outro dia${singleProfessional() ? '' : ', outro profissional'} ou menos serviços.</div>`;
   } else {
     $('slotsArea').innerHTML =
       `<div class="slots">${data.grid.map((g) => g.available
@@ -352,6 +359,13 @@ function hoursChipText() {
         professionalId = Number(b.dataset.id);
         loadSlots();
       }));
+    // um profissional só: sem passo de escolha (e sem nome de exemplo);
+    // os passos seguintes renumeram
+    if (singleProfessional()) {
+      $('proStep').style.display = 'none';
+      $('dayStepNum').textContent = '2';
+      $('dataStepNum').textContent = '3';
+    }
     // padrão: primeiro serviço e primeiro profissional marcados, primeiro dia aberto
     const firstService = document.querySelector('#services .option');
     if (firstService) firstService.click();
@@ -402,7 +416,8 @@ $('form').addEventListener('submit', async (e) => {
     const rows = [];
     rows.push(`<div class="summary-row"><span class="k">${r.services.length > 1 ? 'Serviços' : 'Serviço'}</span>
       <span class="v">${r.services.map((s) => `${esc(s.name)} <span class="muted">· ${brl(s.price_cents)}</span>`).join('<br>')}</span></div>`);
-    rows.push(`<div class="summary-row"><span class="k">Profissional</span><span class="v">${esc(r.professional_name || professionalName() || '')}</span></div>`);
+    if (!singleProfessional())
+      rows.push(`<div class="summary-row"><span class="k">Profissional</span><span class="v">${esc(r.professional_name || professionalName() || '')}</span></div>`);
     rows.push(`<div class="summary-row"><span class="k">Dia</span><span class="v">${esc(longDate(r.date))}</span></div>`);
     rows.push(`<div class="summary-row"><span class="k">Horário</span><span class="v">${r.start_time} – ${r.end_time}</span></div>`);
     if (r.notes)
