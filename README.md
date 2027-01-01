@@ -139,9 +139,10 @@ agendanahora.online, www.agendanahora.online {
 
 Com isso, `https://agendanahora.online/barbearia-do-ze` já funciona para cada cliente.
 
-**Backup:** o banco inteiro é um arquivo. Agende uma cópia diária, ex.:
-`cp /var/lib/agendanahora/agendanahora.db /backup/agendanahora-$(date +%F).db` via cron,
-de preferência para fora do servidor.
+**Backup:** automático — todo dia às 23h (America/Sao_Paulo) o servidor guarda
+uma cópia do banco em `backups/` ao lado do arquivo do banco (em produção,
+`/data/backups/`), mantendo as últimas 14. No painel `/admin`, seção **Backup**,
+dá para baixar a cópia mais recente; baixe de vez em quando e guarde fora do servidor.
 
 ## Planos, assinatura e painel do administrador
 

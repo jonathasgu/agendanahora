@@ -94,7 +94,7 @@
 
   <h2 class="admin-section-title">Backup</h2>
   <div class="panel-card">
-    <p class="muted" style="font-size:14px;margin-top:0">Todo dia o servidor guarda uma cópia
+    <p class="muted" style="font-size:14px;margin-top:0">Todo dia às 23h o servidor guarda uma cópia
       do banco de dados (lojas, agendamentos e assinaturas), mantendo as últimas 14 cópias.
       Baixe o backup de vez em quando e guarde fora do servidor — é ele que salva o sistema
       se o servidor tiver um problema sério.</p>
@@ -147,7 +147,7 @@ async function renderBackup() {
     $('backupInfo').textContent = backup.latest
       ? `Último backup: ${fmtDate(backup.latest.date)} · ${fmtSize(backup.latest.size_bytes)}`
         + ` · ${backup.count} ${backup.count === 1 ? 'cópia guardada' : 'cópias guardadas'} (mantém as últimas ${backup.keep}).`
-      : 'Nenhum backup ainda — o primeiro é gerado ao baixar ou na próxima virada do dia.';
+      : 'Nenhum backup ainda — o primeiro é gerado ao baixar ou hoje às 23h.';
   } catch {
     $('backupInfo').textContent = 'Não foi possível consultar o backup agora.';
   }

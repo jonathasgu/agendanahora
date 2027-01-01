@@ -10,6 +10,7 @@ const {
   destroyAdminSession, adminCookie,
 } = require('./src/auth');
 const payments = require('./src/payments');
+const { msUntilNextBackup, backupTimePassedToday } = require('./src/backup-schedule');
 
 const PORT = process.env.PORT || 3000;
 const PUBLIC = path.join(__dirname, 'public');
@@ -605,7 +606,10 @@ const freeSlots = (shop, professionalId, durationMin, date, excludeAppointmentId
 // Cópia consistente do SQLite (VACUUM INTO) numa pasta "backups" ao lado do
 // arquivo do banco — em produção, /data/backups/. Um arquivo por dia
 // (agendanahora-AAAA-MM-DD.db, data no fuso da loja), mantendo os últimos 14.
-// Roda ao subir o servidor e a cada 24h; erro de backup só loga, nunca derruba.
+// Roda todo dia às 23:00 em America/Sao_Paulo (src/backup-schedule.js calcula
+// o próximo horário sem depender do fuso do servidor, que é UTC no Railway).
+// Ao subir, se já passou das 23:00 e o backup de hoje não existe, gera na hora
+// para um restart à noite não deixar o dia sem cópia. Erro só loga, nunca derruba.
 const BACKUP_KEEP = 14;
 const backupDir = () => path.join(path.dirname(db.dbPath), 'backups');
 const backupName = (date) => `agendanahora-${date}.db`;
@@ -647,6 +651,17 @@ function ensureDailyBackup() {
 function runDailyBackup() {
   try { ensureDailyBackup(); }
   catch (err) { console.error('Erro no backup diário do banco:', err.message); }
+}
+// Agenda o backup para as 23:00 de hoje (ou de amanhã, se já passou) e
+// reagenda a cada dia. Na subida (catchUp), se já passou das 23:00, garante
+// o backup de hoje na hora — ensureDailyBackup não refaz se já existir.
+function scheduleDailyBackup(catchUp = false) {
+  if (catchUp && backupTimePassedToday()) runDailyBackup();
+  const delay = msUntilNextBackup();
+  setTimeout(() => {
+    runDailyBackup();
+    scheduleDailyBackup();
+  }, delay).unref();
 }
 
 // ---------- rotas ----------
@@ -1621,7 +1636,7 @@ server.listen(PORT, () => {
   setInterval(() => {
     processBillingAll().catch((err) => console.error('Erro no motor de cobrança:', err.message));
   }, 60 * 60 * 1000).unref();
-  // backup diário do banco: garante o de hoje ao subir e repete a cada 24h
-  runDailyBackup();
-  setInterval(runDailyBackup, 24 * 60 * 60 * 1000).unref();
+  // backup diário do banco: todo dia às 23:00 (America/Sao_Paulo); se subir
+  // depois das 23:00 sem o backup de hoje, gera na hora e agenda o de amanhã
+  scheduleDailyBackup(true);
 });
