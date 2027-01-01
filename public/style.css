@@ -306,7 +306,6 @@ a.chip:hover{text-decoration:none;filter:brightness(1.15)}
 .summary-total .k{font-weight:800;font-size:15px}
 .summary-total .v{font-family:'Bebas Neue','Arial Narrow',sans-serif;font-size:34px;
   color:var(--accent);letter-spacing:.03em;line-height:1}
-.pay-note{color:var(--muted2);font-size:12px;text-align:center;margin:12px 0 0;line-height:1.5}
 
 /* confirmação */
 .done-card{background:var(--surface);border:1px solid var(--border-soft);

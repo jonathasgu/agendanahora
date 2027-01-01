@@ -45,7 +45,7 @@
 <div class="barber-stripe"></div>
 <div class="wrap">
   <div id="loading" class="loading">
-    <div class="font-display">Abrindo a barbearia…</div>
+    <div class="font-display">Abrindo a página…</div>
     <p>Carregando serviços, equipe e horários.</p>
   </div>
   <div id="page" style="display:none">
@@ -71,7 +71,7 @@
   <div class="error" id="error" role="alert"></div>
 
   <div id="emptyShop" class="empty-day" style="display:none;margin-top:28px">
-    A barbearia ainda não cadastrou serviços e profissionais. Volte em breve.
+    Esta loja ainda não cadastrou serviços e profissionais. Volte em breve.
   </div>
 
   <div id="booking" class="booking-grid">
@@ -84,7 +84,7 @@
       </section>
 
       <section class="step" id="proStep">
-        <h3 class="step-title"><span class="step-num">2</span> Com quem você quer cortar?</h3>
+        <h3 class="step-title"><span class="step-num">2</span> Com quem você quer agendar?</h3>
         <div class="pros" id="professionals"></div>
       </section>
 
@@ -105,14 +105,12 @@
           <input id="clientWhatsapp" placeholder="Ex.: 62 99999-0000" inputmode="tel" autocomplete="tel"></div>
         <div class="field"><label for="clientNotes">Observação (opcional)
           <span class="char-count" id="notesCount">0/300</span></label>
-          <textarea id="clientNotes" rows="3" maxlength="300"
-            placeholder="Ex.: prefiro máquina 2, degradê baixo…"></textarea>
-          <p class="field-help">Conte algo que o barbeiro precisa saber — ele vê junto do seu horário no painel.</p></div>
+          <textarea id="clientNotes" rows="3" maxlength="300"></textarea>
+          <p class="field-help">Conte algo que o profissional precisa saber — ele vê junto do seu horário no painel.</p></div>
         <div class="summary-rows" id="summaryRows"></div>
         <div class="summary-total"><span class="k">Total no local</span><span class="v" id="summaryTotal">R$ 0,00</span></div>
         <div class="error" id="formError" role="alert"></div>
         <button class="btn" id="confirmBtn" style="width:100%;margin-top:14px;padding:15px">Confirmar agendamento</button>
-        <p class="pay-note">Sem baixar app e sem ficar trocando mensagem: marcou, tá na agenda da barbearia.</p>
       </form>
     </aside>
   </div>
@@ -221,7 +219,7 @@ async function loadSlots() {
   }
   const { duration } = servicesTotals();
   if (data.closed) {
-    $('slotsArea').innerHTML = '<div class="no-slots">A barbearia não abre nesse dia. Escolha outro dia acima.</div>';
+    $('slotsArea').innerHTML = '<div class="no-slots">A loja não abre nesse dia. Escolha outro dia acima.</div>';
   } else if (!data.grid.length || !data.grid.some((g) => g.available)) {
     $('slotsArea').innerHTML = (data.grid.length
       ? `<div class="slots">${data.grid.map((g) =>
@@ -283,6 +281,7 @@ function hoursChipText() {
     applyTheme(shop.theme);
     document.title = `Agendar — ${shop.name}`;
     $('shopName').textContent = shop.name;
+    $('shopLogoFallback').textContent = (shop.name || '?').trim()[0].toUpperCase();
     if (shop.logo) {
       $('shopLogo').src = shop.logo; $('shopLogo').alt = `Logo de ${shop.name}`;
       $('shopLogo').style.display = 'block'; $('shopLogoFallback').style.display = 'none';
@@ -312,7 +311,7 @@ function hoursChipText() {
       $('page').style.display = 'block';
     };
     if (!shop.active) {
-      showError($('error'), new Error('Agendamento online temporariamente indisponível nesta barbearia.'));
+      showError($('error'), new Error('Agendamento online temporariamente indisponível nesta loja.'));
       $('booking').style.display = 'none';
       showPage();
       return;
@@ -383,7 +382,7 @@ function hoursChipText() {
     showPage();
     loadSlots();
   } catch (err) {
-    $('loading').innerHTML = '<div class="font-display">Barbearia não encontrada</div><p>Confira o link e tente de novo.</p>';
+    $('loading').innerHTML = '<div class="font-display">Loja não encontrada</div><p>Confira o link e tente de novo.</p>';
   }
 })();
 
@@ -400,7 +399,7 @@ $('form').addEventListener('submit', async (e) => {
   if (!professionalId) return fail('Escolha um profissional.');
   if (!slot) return fail('Escolha um horário livre para continuar.');
   const name = $('clientName').value.trim();
-  if (name.length < 2) return fail('Informe seu nome para a barbearia saber quem vem.');
+  if (name.length < 2) return fail('Informe seu nome para a loja saber quem vem.');
   const whatsapp = $('clientWhatsapp').value.trim();
   if (whatsapp.replace(/\D/g, '').length < 8) return fail('Informe um WhatsApp válido, com DDD.');
   const btn = $('confirmBtn');
@@ -412,7 +411,7 @@ $('form').addEventListener('submit', async (e) => {
       client_name: name, client_whatsapp: whatsapp,
       notes: $('clientNotes').value.trim() || null,
     }});
-    $('doneIntro').textContent = `${r.client_name || name}, seu horário na ${r.shop_name || shop.name} está confirmado.`;
+    $('doneIntro').textContent = `${r.client_name || name}, seu horário em ${r.shop_name || shop.name} está confirmado.`;
     const rows = [];
     rows.push(`<div class="summary-row"><span class="k">${r.services.length > 1 ? 'Serviços' : 'Serviço'}</span>
       <span class="v">${r.services.map((s) => `${esc(s.name)} <span class="muted">· ${brl(s.price_cents)}</span>`).join('<br>')}</span></div>`);
@@ -440,8 +439,8 @@ $('form').addEventListener('submit', async (e) => {
     const whatsDisplay = r.whatsapp_display || shop.whatsapp_display || formatWhatsapp(shop.whatsapp);
     $('doneNote').innerHTML = 'Chegue uns 5 minutos antes. Precisou remarcar? '
       + (whatsUrl
-        ? `Chama a barbearia no <a href="${esc(whatsUrl)}" target="_blank" rel="noopener noreferrer">WhatsApp ${esc(whatsDisplay)}</a>.`
-        : 'Chama a barbearia.');
+        ? `Chama a loja no <a href="${esc(whatsUrl)}" target="_blank" rel="noopener noreferrer">WhatsApp ${esc(whatsDisplay)}</a>.`
+        : 'Chama a loja.');
     $('booking').style.display = 'none';
     $('done').style.display = 'block';
     window.scrollTo({ top: 0, behavior: 'smooth' });
