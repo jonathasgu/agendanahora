@@ -71,7 +71,7 @@
   <div class="error" id="error" role="alert"></div>
 
   <div id="emptyShop" class="empty-day" style="display:none;margin-top:28px">
-    Esta loja ainda não cadastrou serviços e profissionais. Volte em breve.
+    Este estabelecimento ainda não cadastrou serviços e profissionais. Volte em breve.
   </div>
 
   <div id="booking" class="booking-grid">
@@ -219,7 +219,7 @@ async function loadSlots() {
   }
   const { duration } = servicesTotals();
   if (data.closed) {
-    $('slotsArea').innerHTML = '<div class="no-slots">A loja não abre nesse dia. Escolha outro dia acima.</div>';
+    $('slotsArea').innerHTML = '<div class="no-slots">O estabelecimento não abre nesse dia. Escolha outro dia acima.</div>';
   } else if (!data.grid.length || !data.grid.some((g) => g.available)) {
     $('slotsArea').innerHTML = (data.grid.length
       ? `<div class="slots">${data.grid.map((g) =>
@@ -311,7 +311,7 @@ function hoursChipText() {
       $('page').style.display = 'block';
     };
     if (!shop.active) {
-      showError($('error'), new Error('Agendamento online temporariamente indisponível nesta loja.'));
+      showError($('error'), new Error('Agendamento online temporariamente indisponível neste estabelecimento.'));
       $('booking').style.display = 'none';
       showPage();
       return;
@@ -382,7 +382,7 @@ function hoursChipText() {
     showPage();
     loadSlots();
   } catch (err) {
-    $('loading').innerHTML = '<div class="font-display">Loja não encontrada</div><p>Confira o link e tente de novo.</p>';
+    $('loading').innerHTML = '<div class="font-display">Estabelecimento não encontrado</div><p>Confira o link e tente de novo.</p>';
   }
 })();
 
@@ -399,7 +399,7 @@ $('form').addEventListener('submit', async (e) => {
   if (!professionalId) return fail('Escolha um profissional.');
   if (!slot) return fail('Escolha um horário livre para continuar.');
   const name = $('clientName').value.trim();
-  if (name.length < 2) return fail('Informe seu nome para a loja saber quem vem.');
+  if (name.length < 2) return fail('Informe seu nome para o estabelecimento saber quem vem.');
   const whatsapp = $('clientWhatsapp').value.trim();
   if (whatsapp.replace(/\D/g, '').length < 8) return fail('Informe um WhatsApp válido, com DDD.');
   const btn = $('confirmBtn');
@@ -439,8 +439,8 @@ $('form').addEventListener('submit', async (e) => {
     const whatsDisplay = r.whatsapp_display || shop.whatsapp_display || formatWhatsapp(shop.whatsapp);
     $('doneNote').innerHTML = 'Chegue uns 5 minutos antes. Precisou remarcar? '
       + (whatsUrl
-        ? `Chama a loja no <a href="${esc(whatsUrl)}" target="_blank" rel="noopener noreferrer">WhatsApp ${esc(whatsDisplay)}</a>.`
-        : 'Chama a loja.');
+        ? `Chama o estabelecimento no <a href="${esc(whatsUrl)}" target="_blank" rel="noopener noreferrer">WhatsApp ${esc(whatsDisplay)}</a>.`
+        : 'Chama o estabelecimento.');
     $('booking').style.display = 'none';
     $('done').style.display = 'block';
     window.scrollTo({ top: 0, behavior: 'smooth' });
