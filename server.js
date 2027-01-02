@@ -843,6 +843,75 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 200, { ok: true, settings: billingSettings() });
       }
 
+      // Lojas de demonstração para prospecção: cria em lote, sem cartão e já
+      // ativas com validade longa (studio-teste-6 ... studio-teste-50).
+      // Idempotente: slug que já existe é pulado sem tocar na loja atual —
+      // as demonstrações já enviadas nunca são alteradas por aqui.
+      if (req.method === 'POST' && p === '/api/admin/demo-shops') {
+        const b = await readBody(req);
+        const from = Number(b.from ?? 6);
+        const to = Number(b.to ?? 50);
+        if (!Number.isInteger(from) || !Number.isInteger(to)
+            || from < 1 || to < from || to - from > 99)
+          return sendJson(res, 400, { error: 'Intervalo inválido (máximo de 100 lojas por vez).' });
+        const today = todayInShopTz();
+        const paidUntil = addDaysIso(today, 730);
+        const created = [];
+        const skipped = [];
+        const conflicts = [];
+        for (let n = from; n <= to; n++) {
+          const nn = String(n).padStart(2, '0');
+          const slug = `studio-teste-${n}`;
+          const email = `test_user_202701${nn}@testuser.com`;
+          const phone = normalizeWhatsapp(`11 99999-01${nn}`);
+          if (db.prepare('SELECT id FROM shops WHERE slug = ?').get(slug)) {
+            skipped.push(slug);
+            continue;
+          }
+          const taken = db.prepare(
+            `SELECT slug FROM shops WHERE email = ? OR owner_phone = ?
+             OR (owner_phone IS NULL AND whatsapp = ?)`).get(email, phone, phone);
+          if (taken) {
+            conflicts.push({ slug, taken_by: taken.slug });
+            continue;
+          }
+          let shopId;
+          db.exec('BEGIN');
+          try {
+            const info = db.prepare(
+              `INSERT INTO shops (name, slug, email, password_hash, plan_status,
+                 paid_until, whatsapp, owner_phone, billing_plan, billing_method)
+               VALUES (?, ?, ?, ?, 'ativo', ?, ?, ?, 'mensal', 'pix')`
+            ).run(`Studio Teste ${n}`, slug, email, hashPassword('Teste@2027'),
+                  paidUntil, phone, phone);
+            shopId = info.lastInsertRowid;
+            db.prepare('INSERT INTO services (shop_id, name, price_cents, duration_min) VALUES (?, ?, 0, 30)')
+              .run(shopId, 'Serviço');
+            db.prepare('INSERT INTO professionals (shop_id, name, role) VALUES (?, ?, ?)')
+              .run(shopId, 'Profissional', 'Profissional');
+            const wh = db.prepare(
+              'INSERT INTO working_hours (shop_id, weekday, open_time, close_time, closed) VALUES (?, ?, ?, ?, ?)');
+            for (let d = 0; d <= 6; d++)
+              wh.run(shopId, d, '09:00', '19:00', d === 0 || d === 6 ? 1 : 0); // seg–sex
+            db.prepare(
+              `INSERT INTO payments (shop_id, shop_name, shop_slug, kind, days,
+                 amount_cents, note, paid_until_after, created_at)
+               VALUES (?, ?, ?, 'ajuste', 730, 0, 'Loja de demonstração (prospecção)', ?, ?)`
+            ).run(shopId, `Studio Teste ${n}`, slug, paidUntil, nowTimestampShopTz());
+            db.exec('COMMIT');
+          } catch (err) {
+            db.exec('ROLLBACK');
+            conflicts.push({ slug, error: err.message });
+            continue;
+          }
+          db.registerTrialUse(email, phone);
+          created.push(slug);
+        }
+        return sendJson(res, 200, {
+          ok: true, created, skipped, conflicts, paid_until: paidUntil,
+        });
+      }
+
       const supportMatch = p.match(/^\/api\/admin\/shops\/(\d+)\/support$/);
       if (req.method === 'POST' && supportMatch) {
         // Abre o painel da barbearia como suporte, SOMENTE LEITURA: a sessão

@@ -92,6 +92,15 @@
     </form>
   </div>
 
+  <h2 class="admin-section-title">Lojas de demonstração</h2>
+  <div class="panel-card">
+    <p class="muted" style="font-size:14px;margin-top:0">Cria as lojas studio-teste-6 até
+      studio-teste-50 para prospecção, já ativas e sem cartão. As que já existirem
+      são puladas sem alteração.</p>
+    <button class="btn" type="button" id="createDemoShops">Criar studios teste 6–50</button>
+    <p id="demoShopsInfo" style="font-size:14px"></p>
+  </div>
+
   <h2 class="admin-section-title">Backup</h2>
   <div class="panel-card">
     <p class="muted" style="font-size:14px;margin-top:0">Todo dia às 23h o servidor guarda uma cópia
@@ -176,6 +185,24 @@ $('loginForm').addEventListener('submit', async (e) => {
 $('logout').addEventListener('click', async () => {
   await api('/api/admin/logout', { method: 'POST' });
   show('loginView');
+});
+$('createDemoShops').addEventListener('click', async () => {
+  const btn = $('createDemoShops');
+  btn.disabled = true;
+  $('demoShopsInfo').textContent = 'Criando…';
+  try {
+    const r = await api('/api/admin/demo-shops', { method: 'POST', body: { from: 6, to: 50 } });
+    $('demoShopsInfo').textContent =
+      `${r.created.length} criadas, ${r.skipped.length} já existiam`
+      + (r.conflicts.length ? `, ${r.conflicts.length} com conflito` : '')
+      + `. Ativas até ${fmtDate(r.paid_until)}.`;
+    showToast('Lojas de demonstração prontas.');
+    await loadOverview();
+  } catch (err) {
+    $('demoShopsInfo').textContent = err.message;
+  } finally {
+    btn.disabled = false;
+  }
 });
 
 function renderSummary() {
